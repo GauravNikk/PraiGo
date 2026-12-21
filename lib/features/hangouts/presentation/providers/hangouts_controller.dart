@@ -1,0 +1,170 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../../../core/constants/app_constants.dart';
+import '../../../../core/errors/hangout_failure.dart';
+import '../../../../core/utils/result.dart';
+import '../../domain/entities/hangout.dart';
+import '../../domain/rules/hangout_rules.dart';
+import 'hangout_providers.dart';
+
+class HangoutsController extends AsyncNotifier<List<Hangout>> {
+  static const _uuid = Uuid();
+
+  @override
+  Future<List<Hangout>> build() async =>
+      HangoutRules.sortChronologically(await _fetchPage(offset: 0));
+
+  Future<List<Hangout>> _fetchPage({required int offset}) async {
+    final result = await ref
+        .read(hangoutRepositoryProvider)
+        .fetchUpcomingHangouts(
+          now: ref.read(clockProvider)(),
+          offset: offset,
+          limit: AppConstants.feedPageSize,
+        );
+
+    return switch (result) {
+      Success(:final value) => () {
+        ref.read(hasMoreHangoutsProvider.notifier).state =
+            value.length >= AppConstants.feedPageSize;
+        return value;
+      }(),
+      Failure(:final failure) => throw failure,
+    };
+  }
+
+  Future<void> refresh() async {
+    try {
+      final firstPage = await _fetchPage(offset: 0);
+      state = AsyncData(HangoutRules.sortChronologically(firstPage));
+    } catch (e, st) {
+      if (!state.hasValue) state = AsyncError(e, st);
+    }
+  }
+
+  Future<Result<void, HangoutFailure>?> loadMore() async {
+    if (!ref.read(hasMoreHangoutsProvider) ||
+        ref.read(isLoadingMoreHangoutsProvider)) {
+      return null;
+    }
+    final current = state.valueOrNull;
+    if (current == null) return null;
+
+    ref.read(isLoadingMoreHangoutsProvider.notifier).state = true;
+    try {
+      final nextPage = await _fetchPage(offset: current.length);
+      final existingIds = current.map((h) => h.id).toSet();
+      final merged = [
+        ...current,
+        ...nextPage.where((h) => existingIds.add(h.id)),
+      ];
+      state = AsyncData(HangoutRules.sortChronologically(merged));
+      return const Success(null);
+    } on HangoutFailure catch (failure) {
+      return Failure(failure);
+    } catch (_) {
+      return const Failure(NetworkFailure('Could not load more hangouts.'));
+    } finally {
+      ref.read(isLoadingMoreHangoutsProvider.notifier).state = false;
+    }
+  }
+
+  Future<Result<Hangout, HangoutFailure>> createHangout({
+    required String title,
+    required String place,
+    required DateTime startTime,
+    required int maxPeople,
+    required String category,
+  }) async {
+    final built = HangoutRules.buildNewHangout(
+      id: _uuid.v4(),
+      title: title,
+      place: place,
+      startTime: startTime,
+      maxPeople: maxPeople,
+      hostId: ref.read(currentUserIdProvider),
+      hostName: ref.read(currentUserNameProvider),
+      category: category,
+      now: ref.read(clockProvider)(),
+    );
+    if (built case Failure(:final failure)) return Failure(failure);
+
+    final draft = (built as Success<Hangout, ValidationFailure>).value;
+    final res = await ref.read(hangoutRepositoryProvider).createHangout(draft);
+    if (res case Success(:final value)) {
+      final current = state.valueOrNull ?? const [];
+      state = AsyncData(HangoutRules.sortChronologically([...current, value]));
+    }
+    return res;
+  }
+
+  Future<Result<void, HangoutFailure>?> join(String hangoutId) => _updateMember(
+    hangoutId,
+    (h, uid) => HangoutRules.applyJoin(h, uid),
+    (uid) => ref
+        .read(hangoutRepositoryProvider)
+        .joinHangout(hangoutId: hangoutId, userId: uid),
+  );
+
+  Future<Result<void, HangoutFailure>?> leave(String hangoutId) =>
+      _updateMember(
+        hangoutId,
+        (h, uid) => HangoutRules.applyLeave(h, uid),
+        (uid) => ref
+            .read(hangoutRepositoryProvider)
+            .leaveHangout(hangoutId: hangoutId, userId: uid),
+      );
+
+  Future<Result<void, HangoutFailure>?> _updateMember(
+    String hangoutId,
+    Result<Hangout, HangoutFailure> Function(Hangout, String) applyLocal,
+    Future<Result<Hangout, HangoutFailure>> Function(String) persist,
+  ) async {
+    final pending = ref.read(pendingActionIdsProvider.notifier);
+    if (ref.read(pendingActionIdsProvider).contains(hangoutId)) return null;
+
+    final snapshot = state.valueOrNull;
+    if (snapshot == null) return const Failure(HangoutNotFoundFailure());
+
+    final idx = snapshot.indexWhere((h) => h.id == hangoutId);
+    if (idx == -1) return const Failure(HangoutNotFoundFailure());
+
+    final uid = ref.read(currentUserIdProvider);
+    final local = applyLocal(snapshot[idx], uid);
+    if (local case Failure(:final failure)) return Failure(failure);
+
+    final optimistic = (local as Success<Hangout, HangoutFailure>).value;
+    pending.add(hangoutId);
+    state = AsyncData(_replaceAt(snapshot, idx, optimistic));
+
+    try {
+      final res = await persist(uid);
+      switch (res) {
+        case Success(:final value):
+          final current = state.valueOrNull;
+          if (current != null) {
+            final i = current.indexWhere((h) => h.id == value.id);
+            if (i != -1) state = AsyncData(_replaceAt(current, i, value));
+          }
+          return const Success(null);
+        case Failure(:final failure):
+          state = AsyncData(snapshot);
+          return Failure(failure);
+      }
+    } catch (_) {
+      state = AsyncData(snapshot);
+      return const Failure(NetworkFailure());
+    } finally {
+      pending.remove(hangoutId);
+    }
+  }
+
+  List<Hangout> _replaceAt(List<Hangout> list, int index, Hangout item) =>
+      List.unmodifiable([...list]..[index] = item);
+}
+
+final hangoutsControllerProvider =
+    AsyncNotifierProvider<HangoutsController, List<Hangout>>(
+      HangoutsController.new,
+    );

@@ -1,0 +1,534 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../../core/constants/app_constants.dart';
+import '../../../../core/constants/campus_presets.dart';
+import '../../../../core/errors/hangout_failure.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_typography.dart';
+import '../../../../core/utils/result.dart';
+import '../../../../core/utils/time_formatter.dart';
+import '../../domain/entities/hangout.dart';
+import '../../domain/rules/hangout_rules.dart';
+import '../providers/hangout_providers.dart';
+import '../providers/hangouts_controller.dart';
+
+class CreateHangoutScreen extends ConsumerStatefulWidget {
+  const CreateHangoutScreen({super.key});
+
+  @override
+  ConsumerState<CreateHangoutScreen> createState() =>
+      _CreateHangoutScreenState();
+}
+
+class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
+  final _titleCtrl = TextEditingController();
+  final _placeCtrl = TextEditingController();
+
+  String _categoryId = CampusPresets.categories.first.id;
+  Duration? _offset = const Duration(minutes: 30);
+  DateTime? _customTime;
+  int _maxPeople = AppConstants.defaultMaxPeople;
+  bool _saving = false;
+
+  String? _titleErr;
+  String? _placeErr;
+  String? _timeErr;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _placeCtrl.dispose();
+    super.dispose();
+  }
+
+  DateTime _startTime(DateTime now) =>
+      _customTime ?? now.add(_offset ?? const Duration(minutes: 30));
+
+  Future<void> _pickTime() async {
+    final now = ref.read(clockProvider)();
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_startTime(now)),
+    );
+    if (picked == null || !mounted) return;
+
+    var chosen = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      picked.hour,
+      picked.minute,
+    );
+    if (chosen.isBefore(now.add(AppConstants.minLeadTime))) {
+      chosen = chosen.add(const Duration(days: 1));
+    }
+
+    setState(() {
+      _offset = null;
+      _customTime = chosen;
+      _timeErr = null;
+    });
+  }
+
+  bool _validate(DateTime now) {
+    final start = _startTime(now);
+    final checkTitle = HangoutRules.validateCreateInput(
+      title: _titleCtrl.text,
+      place: 'ok',
+      startTime: start,
+      maxPeople: _maxPeople,
+      now: now,
+    );
+    final checkPlace = HangoutRules.validateCreateInput(
+      title: 'Valid title',
+      place: _placeCtrl.text,
+      startTime: start,
+      maxPeople: _maxPeople,
+      now: now,
+    );
+    final checkTime = HangoutRules.validateCreateInput(
+      title: 'Valid title',
+      place: 'Valid place',
+      startTime: start,
+      maxPeople: _maxPeople,
+      now: now,
+    );
+
+    final tErr = checkTitle.failureOrNull?.field == 'title'
+        ? checkTitle.failureOrNull!.message
+        : null;
+    final pErr = checkPlace.failureOrNull?.field == 'place'
+        ? checkPlace.failureOrNull!.message
+        : null;
+    final tmErr = checkTime.failureOrNull?.field == 'startTime'
+        ? checkTime.failureOrNull!.message
+        : null;
+
+    setState(() {
+      _titleErr = tErr;
+      _placeErr = pErr;
+      _timeErr = tmErr;
+    });
+    return tErr == null && pErr == null && tmErr == null;
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final now = ref.read(clockProvider)();
+    if (!_validate(now)) return;
+
+    setState(() => _saving = true);
+    final res = await ref
+        .read(hangoutsControllerProvider.notifier)
+        .createHangout(
+          title: _titleCtrl.text,
+          place: _placeCtrl.text,
+          startTime: _startTime(now),
+          maxPeople: _maxPeople,
+          category: _categoryId,
+        );
+
+    if (!mounted) return;
+    setState(() => _saving = false);
+
+    switch (res) {
+      case Success<Hangout, HangoutFailure>(:final value):
+        await HapticFeedback.mediumImpact();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Hangout live! Spots open: ${value.spotsLeft}')),
+          );
+        context.pop();
+      case Failure<Hangout, HangoutFailure>(:final failure):
+        if (failure is ValidationFailure) {
+          setState(() {
+            if (failure.field == 'title') _titleErr = failure.message;
+            if (failure.field == 'place') _placeErr = failure.message;
+            if (failure.field == 'startTime') _timeErr = failure.message;
+          });
+        } else {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(failure.message)));
+        }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final now = ref.watch(clockProvider)();
+    final spotsOpen = _maxPeople - 1;
+
+    return Scaffold(
+      backgroundColor: c.bgCanvas,
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close_rounded),
+          tooltip: 'Close',
+          onPressed: () => context.pop(),
+        ),
+        title: Text(
+          'Start a hangout',
+          style: AppTypography.cardTitle(c, fontSize: 18),
+        ),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppConstants.maxContentWidth,
+            ),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                Text(
+                  'Keep it quick — campus plans happen in the next few hours.',
+                  style: AppTypography.body(c),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'What are we doing?',
+                  style: AppTypography.label(c, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _titleCtrl,
+                  textInputAction: TextInputAction.next,
+                  maxLength: AppConstants.maxTitleLength,
+                  onChanged: (_) {
+                    if (_titleErr != null) setState(() => _titleErr = null);
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'e.g., Chai at Nescafe',
+                    errorText: _titleErr,
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text('Vibe', style: AppTypography.label(c, fontSize: 14)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in CampusPresets.categories)
+                      _categoryPill(
+                        c,
+                        preset,
+                        _categoryId == preset.id,
+                        () => setState(() => _categoryId = preset.id),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Where on campus?',
+                  style: AppTypography.label(c, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _placeCtrl,
+                  textInputAction: TextInputAction.done,
+                  maxLength: AppConstants.maxPlaceLength,
+                  onChanged: (_) {
+                    if (_placeErr != null) setState(() => _placeErr = null);
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'e.g., Library Lawns',
+                    errorText: _placeErr,
+                    prefixIcon: Icon(
+                      Icons.place_outlined,
+                      color: c.textSecondary,
+                      size: 20,
+                    ),
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final spot in CampusPresets.locations)
+                      InkWell(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          _placeCtrl.text = spot;
+                          setState(() => _placeErr = null);
+                        },
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.bgSurfaceAlt,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            spot,
+                            style: AppTypography.body(c, fontSize: 12.5)
+                                .copyWith(color: c.textPrimary),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Text('When?', style: AppTypography.label(c, fontSize: 14)),
+                    const Spacer(),
+                    Text(
+                      TimeFormatter.exactLabel(_startTime(now), now),
+                      style: AppTypography.mono(c.accentPrimary, fontSize: 12),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in CampusPresets.startTimes)
+                      _pill(
+                        c,
+                        preset.label,
+                        _customTime == null && _offset == preset.offset,
+                        () => setState(() {
+                          _customTime = null;
+                          _offset = preset.offset;
+                          _timeErr = null;
+                        }),
+                      ),
+                    _pill(
+                      c,
+                      _customTime == null
+                          ? 'Custom'
+                          : TimeFormatter.shortTime(_customTime!),
+                      _customTime != null,
+                      _pickTime,
+                    ),
+                  ],
+                ),
+                if (_timeErr != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _timeErr!,
+                    style: AppTypography.body(c, fontSize: 12.5)
+                        .copyWith(color: c.statusError),
+                  ),
+                ],
+                const SizedBox(height: 22),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: c.bgSurface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: c.borderSubtle),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Max people',
+                              style: AppTypography.cardTitle(c, fontSize: 16),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'You join as host — $spotsOpen '
+                              '${spotsOpen == 1 ? 'spot' : 'spots'} left.',
+                              style: AppTypography.body(c, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _stepperBtn(
+                        c,
+                        Icons.remove_rounded,
+                        'Decrease max people',
+                        _maxPeople > AppConstants.minPeople
+                            ? () => setState(() => _maxPeople--)
+                            : null,
+                      ),
+                      SizedBox(
+                        width: 42,
+                        child: Text(
+                          '$_maxPeople',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.mono(
+                            c.textPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      _stepperBtn(
+                        c,
+                        Icons.add_rounded,
+                        'Increase max people',
+                        _maxPeople < AppConstants.maxPeople
+                            ? () => setState(() => _maxPeople++)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 26),
+                SizedBox(
+                  height: 54,
+                  child: FilledButton(
+                    onPressed: _saving ? null : _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: c.accentPrimary,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: c.bgSurfaceAlt,
+                      disabledForegroundColor: c.statusFull,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            'Go live',
+                            style: AppTypography.label(c, fontSize: 15.5)
+                                .copyWith(color: Colors.white),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryPill(
+    AppColors c,
+    HangoutCategoryPreset preset,
+    bool selected,
+    VoidCallback onTap,
+  ) => InkWell(
+    onTap: () {
+      HapticFeedback.selectionClick();
+      onTap();
+    },
+    borderRadius: BorderRadius.circular(999),
+    child: AnimatedContainer(
+      duration: AppConstants.fastAnimation,
+      constraints: const BoxConstraints(minHeight: AppConstants.minTouchTarget),
+      padding: const EdgeInsets.fromLTRB(8, 6, 14, 6),
+      decoration: BoxDecoration(
+        color: selected ? c.textPrimary : c.bgSurface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: selected ? c.textPrimary : c.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: selected
+                  ? preset.tint
+                  : preset.tint.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              preset.icon,
+              size: 16,
+              color: selected ? Colors.white : preset.tint,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            preset.label,
+            style: AppTypography.label(c, fontSize: 13).copyWith(
+              color: selected ? c.bgCanvas : c.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _pill(AppColors c, String label, bool selected, VoidCallback onTap) =>
+      InkWell(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: AppConstants.fastAnimation,
+          constraints: const BoxConstraints(
+            minHeight: AppConstants.minTouchTarget,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected ? c.textPrimary : c.bgSurface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? c.textPrimary : c.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: AppTypography.label(c, fontSize: 13).copyWith(
+                  color: selected ? c.bgCanvas : c.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _stepperBtn(
+    AppColors c,
+    IconData icon,
+    String tooltip,
+    VoidCallback? onTap,
+  ) => IconButton(
+    onPressed: onTap == null
+        ? null
+        : () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+    tooltip: tooltip,
+    constraints: const BoxConstraints(
+      minWidth: AppConstants.minTouchTarget,
+      minHeight: AppConstants.minTouchTarget,
+    ),
+    style: IconButton.styleFrom(
+      backgroundColor: c.bgSurfaceAlt,
+      foregroundColor: c.textPrimary,
+      disabledBackgroundColor: c.bgSurfaceAlt.withValues(alpha: 0.45),
+      disabledForegroundColor: c.statusFull,
+      shape: const CircleBorder(),
+    ),
+    icon: Icon(icon, size: 20),
+  );
+}
