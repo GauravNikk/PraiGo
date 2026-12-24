@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shimmer_ui/shimmer_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_constants.dart';
@@ -89,6 +90,45 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
     }
   }
 
+  Future<void> _confirmDeleteHangout(Hangout h) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete this hangout?'),
+        content: const Text(
+          'This permanently deletes the event and removes all attendees.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: context.colors.statusError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final res = await ref
+        .read(hangoutsControllerProvider.notifier)
+        .deleteHangout(h.id);
+    if (!mounted) return;
+    if (res case Failure(:final failure)) {
+      _toast(context, failure.message);
+    } else {
+      await HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      _toast(context, 'Hangout deleted');
+      context.goNamed(AppRoutes.feed);
+    }
+  }
+
   void _runItAgain(Hangout h) {
     context.pushNamed(AppRoutes.createHangout, extra: h);
   }
@@ -112,8 +152,55 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
     if (feedAsync.isLoading && hangout == null) {
       return Scaffold(
         backgroundColor: c.bgCanvas,
-        appBar: AppBar(),
-        body: const Center(child: CircularProgressIndicator()),
+        body: AutoShimmerItem(
+          isLoading: true,
+          direction: AutoShimmerDirection.diagonal,
+          baseColor: c.bgSurfaceAlt,
+          highlightColor: c.bgSurface,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Container(
+                height: 240,
+                decoration: BoxDecoration(
+                  color: c.bgSurfaceAlt,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _InfoTile(
+                      c: c,
+                      icon: Icons.place_rounded,
+                      tint: c.accentPrimary,
+                      label: 'WHERE',
+                      value: 'Nescafe Campus',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _InfoTile(
+                      c: c,
+                      icon: Icons.schedule_rounded,
+                      tint: c.statusOpen,
+                      label: 'WHEN',
+                      value: 'Today, 5:30 PM',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              for (var i = 0; i < 3; i++)
+                const ListTile(
+                  leading: CircleAvatar(radius: 20),
+                  title: Text('Campus Student Name'),
+                  subtitle: Text('st***@test.in'),
+                ),
+            ],
+          ),
+        ),
       );
     }
 
@@ -238,7 +325,7 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                         ],
 
                         // Admin controls banner (Host or Main Admin)
-                        if (canManage && !isEnded) ...[
+                        if (canManage) ...[
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -280,7 +367,9 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                         ),
                                       ),
                                       Text(
-                                        'Accept, remove members, or end plan',
+                                        isEnded
+                                            ? 'Delete event anytime'
+                                            : 'Manage members, end, or delete',
                                         style: AppTypography.body(
                                           c,
                                           fontSize: 11.5,
@@ -289,14 +378,26 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                     ],
                                   ),
                                 ),
-                                TextButton(
+                                if (!isEnded)
+                                  TextButton(
+                                    onPressed: isPending
+                                        ? null
+                                        : () => _confirmEndHangout(hangout),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: c.statusLow,
+                                    ),
+                                    child: const Text('End'),
+                                  ),
+                                IconButton(
+                                  tooltip: 'Delete event',
                                   onPressed: isPending
                                       ? null
-                                      : () => _confirmEndHangout(hangout),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: c.statusError,
+                                      : () => _confirmDeleteHangout(hangout),
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: c.statusError,
+                                    size: 20,
                                   ),
-                                  child: const Text('End'),
                                 ),
                               ],
                             ),
@@ -502,6 +603,12 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                     plan: hangout.plans[i],
                                     isJoinedActivity: hangout.plans[i]
                                         .isJoinedBy(userId),
+                                    isPending: pendingIds.contains(
+                                      HangoutsController.planPendingKey(
+                                        hangout.id,
+                                        hangout.plans[i].id,
+                                      ),
+                                    ),
                                     canToggle: isJoined && !isEnded,
                                     onToggle: () async {
                                       await HapticFeedback.selectionClick();
@@ -939,6 +1046,7 @@ class _PlanActivityTile extends StatelessWidget {
     required this.c,
     required this.plan,
     required this.isJoinedActivity,
+    required this.isPending,
     required this.canToggle,
     required this.onToggle,
   });
@@ -946,13 +1054,15 @@ class _PlanActivityTile extends StatelessWidget {
   final AppColors c;
   final HangoutPlanItem plan;
   final bool isJoinedActivity;
+  final bool isPending;
   final bool canToggle;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
+    final pillInk = isJoinedActivity ? c.accentVoltInk : c.textPrimary;
     return ListTile(
-      onTap: canToggle ? onToggle : null,
+      onTap: canToggle && !isPending ? onToggle : null,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       leading: Container(
         width: 36,
@@ -971,22 +1081,39 @@ class _PlanActivityTile extends StatelessWidget {
       ),
       title: Text(plan.title, style: AppTypography.label(c, fontSize: 14)),
       subtitle: Text(
-        '${plan.participantIds.length} participating',
-        style: AppTypography.mono(c.textSecondary, fontSize: 11),
+        '${plan.participantIds.length} participating · ${plan.feeLabel}',
+        style: AppTypography.mono(
+          plan.isPaid ? c.statusLow : c.textSecondary,
+          fontSize: 11,
+        ),
       ),
       trailing: canToggle
           ? Container(
+              constraints: const BoxConstraints(minWidth: 54, minHeight: 28),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
                 color: isJoinedActivity ? c.accentVolt : c.bgSurfaceAlt,
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: Text(
-                isJoinedActivity ? "I'm in" : 'Join',
-                style: AppTypography.label(c, fontSize: 12).copyWith(
-                  color: isJoinedActivity ? c.accentVoltInk : c.textPrimary,
-                ),
-              ),
+              child: isPending
+                  ? Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: pillInk,
+                        ),
+                      ),
+                    )
+                  : Text(
+                      isJoinedActivity ? "I'm in" : 'Join',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.label(c, fontSize: 12)
+                          .copyWith(color: pillInk),
+                    ),
             )
           : null,
     );
@@ -1158,6 +1285,27 @@ class _HeroSliverAppBar extends StatelessWidget {
                               ),
                               child: Text(
                                 statusLabel,
+                                style: AppTypography.mono(
+                                  Colors.white,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: hangout.isPaid
+                                    ? colors.statusLow
+                                    : colors.statusOpen,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                hangout.isPaid
+                                    ? '${hangout.feeLabel} entry'
+                                    : 'Free',
                                 style: AppTypography.mono(
                                   Colors.white,
                                   fontSize: 11.5,

@@ -36,6 +36,8 @@ alter table public.hangouts add column if not exists pending_request_ids jsonb n
 alter table public.hangouts add column if not exists plans jsonb not null default '[]'::jsonb;
 alter table public.hangouts add column if not exists latitude double precision;
 alter table public.hangouts add column if not exists longitude double precision;
+alter table public.hangouts add column if not exists is_paid boolean not null default false;
+alter table public.hangouts add column if not exists fee_amount int not null default 0;
 
 create table if not exists public.hangout_attendees (
   hangout_id uuid not null references public.hangouts(id) on delete cascade,
@@ -184,7 +186,9 @@ create or replace function public.create_hangout_with_host(
   p_host_id text,
   p_host_name text,
   p_duration_minutes int default 60,
-  p_plans jsonb default '[]'::jsonb
+  p_plans jsonb default '[]'::jsonb,
+  p_is_paid boolean default false,
+  p_fee_amount int default 0
 )
 returns void
 language plpgsql
@@ -194,17 +198,37 @@ as $$
 begin
   insert into public.hangouts (
     id, title, place, category, start_time, duration_minutes,
-    max_people, host_id, host_name, plans
+    max_people, host_id, host_name, plans, is_paid, fee_amount
   )
   values (
     p_id, p_title, p_place, p_category, p_start_time, p_duration_minutes,
-    p_max_people, p_host_id, p_host_name, coalesce(p_plans, '[]'::jsonb)
+    p_max_people, p_host_id, p_host_name, coalesce(p_plans, '[]'::jsonb),
+    coalesce(p_is_paid, false), coalesce(p_fee_amount, 0)
   );
 
   insert into public.hangout_attendees (hangout_id, user_id)
   values (p_id, p_host_id);
 end;
 $$;
+
+-- Delete hangout (host or main admin; cascades hangout_attendees)
+create or replace function public.delete_hangout(p_hangout_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.hangouts where id = p_hangout_id;
+  if not found then
+    raise exception 'hangout_not_found';
+  end if;
+end;
+$$;
+
+-- Allow deletes via RLS for host/admin cleanup
+drop policy if exists "hangouts_delete_all" on public.hangouts;
+create policy "hangouts_delete_all" on public.hangouts for delete using (true);
 
 -- End hangout (host or main admin)
 create or replace function public.end_hangout(p_hangout_id uuid)
@@ -368,8 +392,9 @@ grant select, insert, update, delete on public.hangouts to anon, authenticated;
 grant select, insert, delete on public.hangout_attendees to anon, authenticated;
 grant execute on function public.join_hangout(uuid, text) to anon, authenticated;
 grant execute on function public.leave_hangout(uuid, text) to anon, authenticated;
-grant execute on function public.create_hangout_with_host(uuid, text, text, text, timestamptz, int, text, text, int, jsonb) to anon, authenticated;
+grant execute on function public.create_hangout_with_host(uuid, text, text, text, timestamptz, int, text, text, int, jsonb, boolean, int) to anon, authenticated;
 grant execute on function public.end_hangout(uuid) to anon, authenticated;
+grant execute on function public.delete_hangout(uuid) to anon, authenticated;
 grant execute on function public.accept_hangout_request(uuid, text) to anon, authenticated;
 grant execute on function public.reject_hangout_request(uuid, text) to anon, authenticated;
 grant execute on function public.remove_hangout_attendee(uuid, text) to anon, authenticated;
@@ -390,5 +415,44 @@ set
     else plans
   end
 where start_time < now() - interval '2 hours';
+
+-- Admin-only device login audit logs
+create table if not exists public.login_device_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  user_name text not null,
+  user_email text not null,
+  device_name text not null,
+  device_model text not null,
+  platform text not null,
+  event_type text not null default 'login' check (event_type in ('login', 'logout')),
+  login_at timestamptz not null default now()
+);
+
+-- Upgrade existing login_device_logs table created before event_type existed
+alter table public.login_device_logs
+  add column if not exists event_type text not null default 'login';
+
+create index if not exists idx_login_device_logs_login_at
+  on public.login_device_logs (login_at desc);
+
+alter table public.login_device_logs enable row level security;
+
+drop policy if exists "device_logs_insert_own" on public.login_device_logs;
+create policy "device_logs_insert_own" on public.login_device_logs
+  for insert to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "device_logs_select_admin" on public.login_device_logs;
+create policy "device_logs_select_admin" on public.login_device_logs
+  for select to authenticated
+  using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'admin@test.in');
+
+drop policy if exists "device_logs_delete_admin" on public.login_device_logs;
+create policy "device_logs_delete_admin" on public.login_device_logs
+  for delete to authenticated
+  using (lower(coalesce(auth.jwt() ->> 'email', '')) = 'admin@test.in');
+
+grant select, insert, delete on public.login_device_logs to authenticated;
 
 notify pgrst, 'reload schema';

@@ -121,6 +121,36 @@ sequenceDiagram
 
 ---
 
+## 5. Full Event & User Lifecycle (v2)
+
+### Event Lifecycle
+```mermaid
+flowchart LR
+    A["Upcoming\n(start > now)"] --> B["Live Window\n(0–5m after start: Join/Leave OPEN)"]
+    B --> C["In Progress\n(>5m after start: Join/Leave LOCKED)"]
+    C --> D["Ended\n(Manual by Host/Admin OR auto after duration)"]
+    B --> D
+    A --> D
+    D --> E["Recap Views\n(Host / Joined / Late Viewer)"]
+    E --> F["Run it again\n(1-tap pre-filled Create)"]
+    A --> X["Deleted\n(Host or Main Admin only)"]
+    C --> X
+    D --> X
+```
+
+### User Roles & Lifecycle
+- **Guest (unauthenticated):** Splash → Onboarding → Login / Register (with photo upload).
+- **Email confirmation pending:** Clear notice shown on Register when `session == null` (`Confirm email` enabled).
+- **Password policy:** `4–8` characters enforced in app (`AuthRules`) and matched to demo seed (`1234`).
+- **Forgot / Reset password:** **`Forgot password?`** button on Login opens an explicit popup noting that password reset is **not yet enabled in this build**.
+- **Student (signed in):** Browse active/upcoming feed (15/page pagination), join/leave within 5-min cutoff, toggle activity sub-plans (`I'm in`), open Google Maps directions, view masked member profiles (`/users/:id`), edit own profile/photo (`/profile`), view own participated/hosted history (`/history`).
+- **Host (plan admin):** All student powers on their own plan + accept/decline join requests, remove non-host members, manually end plan, permanently delete plan, re-host with `Run it again`.
+- **Main Admin (`admin@test.in`):** Full admin powers across **all** campus plans + sees **all** campus plans in `/history` (with Total / Active / Ended counts) + can end or delete any plan.
+- **Session absent / logged out:** `/profile` and `/history` handle `null` session safely with a Log in CTA; Logout shows a confirmation dialog.
+- **Automated feed keep-alive:** `supabase/auto_hangouts_cron.sql` uses `pg_cron` every 6 hours so Main Admin tops up the feed whenever fewer than 3 live hangouts exist.
+
+---
+
 ## 4. UI State Mapping Summary
 
 | State | Visual Representation |

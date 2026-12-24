@@ -298,6 +298,8 @@ class HangoutRules {
     required DateTime now,
     Duration duration = AppConstants.defaultHangoutDuration,
     List<HangoutPlanItem> plans = const [],
+    bool isPaid = false,
+    int feeAmount = 0,
   }) {
     final check = validateCreateInput(
       title: title,
@@ -323,6 +325,8 @@ class HangoutRules {
         attendeeIds: [hostId],
         category: category,
         duration: duration,
+        isPaid: isPaid && feeAmount > 0,
+        feeAmount: isPaid && feeAmount > 0 ? feeAmount : 0,
         plans: plans
             .map((p) => p.copyWith(participantIds: [hostId]))
             .toList(growable: false),

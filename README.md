@@ -50,7 +50,9 @@ Dependencies point inward (`presentation -> domain <- data`), so join/leave/vali
 
 - **`/splash` (`SplashScreen`)**: Theme-matched animated wordmark reveal that checks the Supabase session and precaches onboarding/auth images in parallel.
 - **`/onboarding` (`OnboardingScreen`)**: Full-bleed edge-to-edge swipeable intro with bottom gradient fade, parallax photography, story progress bars, and frosted Skip pill (shown on fresh launch when signed out).
-- **`/login` (`LoginScreen`) & `/register` (`RegisterScreen`)**: Supabase email/password authentication with validation, password visibility toggle, and profile photo upload (`image_picker` → Supabase Storage `avatars` bucket).
+- **`/login` (`LoginScreen`) & `/register` (`RegisterScreen`)**: Supabase email/password authentication (`4–8` character password rule), visibility toggle, `Forgot password?` popup (notes reset is not yet enabled in this build), and profile photo upload (`image_picker` → Supabase Storage `avatars` bucket).
+- **`/history` (`HistoryScreen`)**: Role-based previous & participated plans list (`Main Admin` sees all campus plans; students/hosts see plans they hosted or joined), with `Run again`, `Recap`, and `Delete` actions.
+- **`/profile` (`ProfileScreen`) & `/users/:id` (`UserProfileScreen`)**: Edit own name/photo, logout confirmation, view hosted/joined counts, and browse masked profiles (`ga***@test.in`) for other members.
 - **`/` (`FeedScreen`)**: Upcoming hangouts sorted soonest-first, shimmer loading cards, category vector icon bubbles + photo thumbnails, filter pills (`All`, `Next 1 hr`, `Joined`), avatar + logout menu, pull-to-refresh, empty/error states.
 - **`/hangouts/new` (`CreateHangoutScreen`)**: Title, category vibe, location presets, quick start-time pills (`+15m`, `+30m`, `+1h`, `+2h`, custom picker), and max-people stepper (`2–20`). Host automatically fills the first spot.
 - **`/hangouts/:id` (`HangoutDetailScreen`)**: Attendees list, host badge, capacity progress bar, and sticky Join/Leave/Full action with fallback UI for missing IDs.

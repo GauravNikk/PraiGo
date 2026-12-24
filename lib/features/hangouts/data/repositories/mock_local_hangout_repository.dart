@@ -48,11 +48,13 @@ class MockLocalHangoutRepository implements HangoutRepository {
     int offset = 0,
     int limit = AppConstants.feedPageSize,
     bool includeEnded = false,
+    bool forceRefresh = false,
   }) async {
     if (latency > Duration.zero) {
       await Future<void>.delayed(latency);
     }
     try {
+      if (forceRefresh) _cache = null;
       final refTime = now ?? _clock();
       final all = await _load(refTime);
       final filtered = includeEnded
@@ -70,6 +72,50 @@ class MockLocalHangoutRepository implements HangoutRepository {
       return Success(sorted.skip(offset).take(limit).toList(growable: false));
     } catch (_) {
       return const Failure(NetworkFailure('Failed to load local hangouts.'));
+    }
+  }
+
+  @override
+  Future<Result<List<Hangout>, HangoutFailure>> fetchEndedHangouts({
+    DateTime? now,
+    int limit = 60,
+  }) async {
+    try {
+      final refTime = now ?? _clock();
+      final all = await _load(refTime);
+      final ended = all
+          .where(
+            (h) =>
+                h.isEndedAt(refTime) &&
+                !h.startTime.isBefore(
+                  refTime.subtract(AppConstants.endedLookbackWindow),
+                ),
+          )
+          .toList()
+        ..sort(
+          (a, b) => (b.endedAt ?? b.endTime).compareTo(a.endedAt ?? a.endTime),
+        );
+      return Success(ended.take(limit).toList(growable: false));
+    } catch (_) {
+      return const Failure(NetworkFailure('Failed to load ended hangouts.'));
+    }
+  }
+
+  @override
+  Future<Result<int, HangoutFailure>> fetchActiveCount({DateTime? now}) async {
+    try {
+      final refTime = now ?? _clock();
+      final all = await _load(refTime);
+      final count = all
+          .where(
+            (h) =>
+                !h.isEndedAt(refTime) &&
+                HangoutRules.isUpcomingWithinWindow(h, refTime),
+          )
+          .length;
+      return Success(count);
+    } catch (_) {
+      return const Failure(NetworkFailure('Failed to count active hangouts.'));
     }
   }
 
@@ -117,6 +163,45 @@ class MockLocalHangoutRepository implements HangoutRepository {
     (h) => HangoutRules.applyEndHangout(h, endedAt),
     'Could not end hangout.',
   );
+
+  @override
+  Future<Result<void, HangoutFailure>> deleteHangout({
+    required String hangoutId,
+  }) async {
+    try {
+      final all = await _load(_clock());
+      final exists = all.any((h) => h.id == hangoutId);
+      if (!exists) return const Failure(HangoutNotFoundFailure());
+      final next = all.where((h) => h.id != hangoutId).toList(growable: false);
+      _cache = HangoutRules.sortChronologically(next);
+      await _save(_cache!);
+      return const Success(null);
+    } catch (_) {
+      return const Failure(NetworkFailure('Could not delete hangout.'));
+    }
+  }
+
+  @override
+  Future<Result<List<Hangout>, HangoutFailure>> fetchHistoryHangouts({
+    required String userId,
+    required bool isMainAdmin,
+  }) async {
+    try {
+      final all = await _load(_clock());
+      final filtered = isMainAdmin
+          ? all
+          : all.where((h) => h.isHostedBy(userId) || h.isJoinedBy(userId));
+      final sorted = filtered.toList()
+        ..sort(
+          (a, b) => (b.endedAt ?? b.startTime).compareTo(
+            a.endedAt ?? a.startTime,
+          ),
+        );
+      return Success(List.unmodifiable(sorted));
+    } catch (_) {
+      return const Failure(NetworkFailure('Could not load history.'));
+    }
+  }
 
   @override
   Future<Result<Hangout, HangoutFailure>> acceptRequest({

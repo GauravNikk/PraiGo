@@ -9,7 +9,15 @@ abstract interface class HangoutRepository {
     int offset = 0,
     int limit = AppConstants.feedPageSize,
     bool includeEnded = false,
+    bool forceRefresh = false,
   });
+
+  Future<Result<List<Hangout>, HangoutFailure>> fetchEndedHangouts({
+    DateTime? now,
+    int limit = 60,
+  });
+
+  Future<Result<int, HangoutFailure>> fetchActiveCount({DateTime? now});
 
   Future<Result<Hangout, HangoutFailure>> createHangout(Hangout hangout);
 
@@ -26,6 +34,15 @@ abstract interface class HangoutRepository {
   Future<Result<Hangout, HangoutFailure>> endHangout({
     required String hangoutId,
     required DateTime endedAt,
+  });
+
+  Future<Result<void, HangoutFailure>> deleteHangout({
+    required String hangoutId,
+  });
+
+  Future<Result<List<Hangout>, HangoutFailure>> fetchHistoryHangouts({
+    required String userId,
+    required bool isMainAdmin,
   });
 
   Future<Result<Hangout, HangoutFailure>> acceptRequest({

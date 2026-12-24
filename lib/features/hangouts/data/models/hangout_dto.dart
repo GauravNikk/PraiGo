@@ -18,6 +18,8 @@ class HangoutDto {
     this.plans = const [],
     this.latitude,
     this.longitude,
+    this.isPaid = false,
+    this.feeAmount = 0,
   });
 
   final String id;
@@ -35,6 +37,8 @@ class HangoutDto {
   final List<HangoutPlanItem> plans;
   final double? latitude;
   final double? longitude;
+  final bool isPaid;
+  final int feeAmount;
 
   factory HangoutDto.fromEntity(Hangout h) => HangoutDto(
     id: h.id,
@@ -52,6 +56,8 @@ class HangoutDto {
     plans: h.plans,
     latitude: h.latitude,
     longitude: h.longitude,
+    isPaid: h.isPaid,
+    feeAmount: h.feeAmount,
   );
 
   factory HangoutDto.fromJson(Map<String, dynamic> json) {
@@ -60,7 +66,8 @@ class HangoutDto {
     final durRaw = json['durationMinutes'] ?? json['duration_minutes'];
     final endedRaw = json['endedAt'] ?? json['ended_at'];
     final pendingRaw = json['pendingRequestIds'] ?? json['pending_request_ids'];
-    final plansRaw = json['plans'];
+    final feeRaw = json['feeAmount'] ?? json['fee_amount'];
+    final isPaidRaw = json['isPaid'] ?? json['is_paid'];
 
     return HangoutDto(
       id: json['id'].toString(),
@@ -82,9 +89,13 @@ class HangoutDto {
           ? DateTime.tryParse(endedRaw.toString())?.toLocal()
           : null,
       pendingRequestIds: _stringList(pendingRaw),
-      plans: _parsePlans(plansRaw),
+      plans: _parsePlans(json['plans']),
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
+      isPaid: isPaidRaw == true,
+      feeAmount: feeRaw is int
+          ? feeRaw
+          : int.tryParse(feeRaw?.toString() ?? '') ?? 0,
     );
   }
 
@@ -93,6 +104,7 @@ class HangoutDto {
     final maxRaw = row['max_people'];
     final durRaw = row['duration_minutes'];
     final endedRaw = row['ended_at'];
+    final feeRaw = row['fee_amount'];
 
     return HangoutDto(
       id: row['id'].toString(),
@@ -121,6 +133,10 @@ class HangoutDto {
       plans: _parsePlans(row['plans']),
       latitude: (row['latitude'] as num?)?.toDouble(),
       longitude: (row['longitude'] as num?)?.toDouble(),
+      isPaid: row['is_paid'] == true,
+      feeAmount: feeRaw is int
+          ? feeRaw
+          : int.tryParse(feeRaw?.toString() ?? '') ?? 0,
     );
   }
 
@@ -137,6 +153,7 @@ class HangoutDto {
         final id = map['id']?.toString() ?? '';
         final title = map['title']?.toString() ?? '';
         if (id.isEmpty || title.isEmpty) continue;
+        final feeRaw = map['feeAmount'] ?? map['fee_amount'];
         out.add(
           HangoutPlanItem(
             id: id,
@@ -145,6 +162,10 @@ class HangoutDto {
             participantIds: _stringList(
               map['participantIds'] ?? map['participant_ids'],
             ),
+            isPaid: (map['isPaid'] ?? map['is_paid']) == true,
+            feeAmount: feeRaw is int
+                ? feeRaw
+                : int.tryParse(feeRaw?.toString() ?? '') ?? 0,
           ),
         );
       }
@@ -160,6 +181,8 @@ class HangoutDto {
               'title': p.title,
               'type': p.type,
               'participantIds': p.participantIds,
+              'isPaid': p.isPaid,
+              'feeAmount': p.feeAmount,
             },
           )
           .toList(growable: false);
@@ -180,6 +203,8 @@ class HangoutDto {
     'plans': serializePlans(plans),
     'latitude': latitude,
     'longitude': longitude,
+    'isPaid': isPaid,
+    'feeAmount': feeAmount,
   };
 
   Hangout toEntity() => Hangout(
@@ -198,5 +223,7 @@ class HangoutDto {
     plans: plans,
     latitude: latitude,
     longitude: longitude,
+    isPaid: isPaid,
+    feeAmount: feeAmount,
   );
 }

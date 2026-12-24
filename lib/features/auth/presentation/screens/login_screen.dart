@@ -200,6 +200,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       TextField(
                         controller: _passwordCtrl,
                         obscureText: _obscure,
+                        maxLength: AuthRules.maxPasswordLength,
                         textInputAction: TextInputAction.done,
                         autofillHints: const [AutofillHints.password],
                         onSubmitted: (_) => _submit(),
@@ -209,7 +210,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           }
                         },
                         decoration: InputDecoration(
-                          hintText: 'Min. 4 characters',
+                          hintText: '4–8 characters',
+                          counterText: '',
                           errorText: _passwordErr,
                           suffixIcon: IconButton(
                             onPressed: () =>
@@ -223,6 +225,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   : Icons.visibility_off_outlined,
                               color: c.textSecondary,
                             ),
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Reset password'),
+                              content: const Text(
+                                "Password reset isn't available in this build yet. "
+                                'For seeded @test.in accounts, use password 1234 — '
+                                'or ask the main admin to reset your access.',
+                              ),
+                              actions: [
+                                FilledButton(
+                                  onPressed: () => Navigator.of(ctx).pop(),
+                                  child: const Text('Got it'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          child: Text(
+                            'Forgot password?',
+                            style: AppTypography.label(c, fontSize: 13)
+                                .copyWith(color: c.accentPrimary),
                           ),
                         ),
                       ),

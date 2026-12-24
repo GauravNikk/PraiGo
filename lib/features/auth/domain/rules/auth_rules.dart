@@ -6,6 +6,7 @@ class AuthRules {
 
   static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   static const minPasswordLength = 4;
+  static const maxPasswordLength = 8;
   static const minNameLength = 2;
 
   static Result<void, AuthFailure> validateName(String name) {
@@ -44,6 +45,14 @@ class AuthRules {
       return const Failure(
         AuthFailure(
           'Password must be at least $minPasswordLength characters.',
+          field: 'password',
+        ),
+      );
+    }
+    if (password.length > maxPasswordLength) {
+      return const Failure(
+        AuthFailure(
+          'Password must be at most $maxPasswordLength characters.',
           field: 'password',
         ),
       );

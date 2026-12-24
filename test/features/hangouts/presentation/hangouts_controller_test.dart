@@ -64,8 +64,18 @@ void main() {
         offset: any(named: 'offset'),
         limit: any(named: 'limit'),
         includeEnded: any(named: 'includeEnded'),
+        forceRefresh: any(named: 'forceRefresh'),
       ),
     ).thenAnswer((_) async => Success([later, soon]));
+    when(
+      () => repo.fetchEndedHangouts(
+        now: any(named: 'now'),
+        limit: any(named: 'limit'),
+      ),
+    ).thenAnswer((_) async => const Success([]));
+    when(
+      () => repo.fetchActiveCount(now: any(named: 'now')),
+    ).thenAnswer((_) async => const Success(2));
   });
 
   ProviderContainer container() => ProviderContainer(
@@ -156,6 +166,7 @@ void main() {
           offset: any(named: 'offset'),
           limit: any(named: 'limit'),
           includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
         ),
       ).thenAnswer((_) async => Success([joined]));
       when(
@@ -225,6 +236,7 @@ void main() {
           offset: 0,
           limit: AppConstants.feedPageSize,
           includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
         ),
       ).thenAnswer((_) async => Success(firstPage));
       when(
@@ -233,6 +245,7 @@ void main() {
           offset: AppConstants.feedPageSize,
           limit: AppConstants.feedPageSize,
           includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
         ),
       ).thenAnswer((_) async => Success(secondPage));
 
@@ -259,14 +272,22 @@ void main() {
           offset: any(named: 'offset'),
           limit: any(named: 'limit'),
           includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
         ),
       ).thenAnswer((_) async => Success([hosted, later]));
+      final ended = hosted.copyWith(endedAt: now);
       when(
         () => repo.endHangout(
           hangoutId: hosted.id,
           endedAt: any(named: 'endedAt'),
         ),
-      ).thenAnswer((_) async => Success(hosted.copyWith(endedAt: now)));
+      ).thenAnswer((_) async => Success(ended));
+      when(
+        () => repo.fetchEndedHangouts(
+          now: any(named: 'now'),
+          limit: any(named: 'limit'),
+        ),
+      ).thenAnswer((_) async => Success([ended]));
 
       final c = container();
       addTearDown(c.dispose);
@@ -284,10 +305,112 @@ void main() {
       );
 
       c.read(hangoutFilterProvider.notifier).select(HangoutFilter.ended);
+      final endedItems = await c.read(endedHangoutsProvider.future);
+      expect(endedItems.map((h) => h.id).toList(), [hosted.id]);
       expect(
         c.read(filteredHangoutsProvider).valueOrNull!.map((h) => h.id).toList(),
         [hosted.id],
       );
+    });
+
+    test('host can delete hangout optimistically and rolls back on failure', () async {
+      final hosted = soon.copyWith(hostId: 'me_gaurav', hostName: 'Gaurav');
+      when(
+        () => repo.fetchUpcomingHangouts(
+          now: any(named: 'now'),
+          offset: any(named: 'offset'),
+          limit: any(named: 'limit'),
+          includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
+        ),
+      ).thenAnswer((_) async => Success([hosted, later]));
+      when(
+        () => repo.deleteHangout(hangoutId: hosted.id),
+      ).thenAnswer((_) async => const Failure(NetworkFailure('Failed')));
+
+      final c = container();
+      addTearDown(c.dispose);
+      await c.read(hangoutsControllerProvider.future);
+
+      final res = await c
+          .read(hangoutsControllerProvider.notifier)
+          .deleteHangout(hosted.id);
+      expect(res?.failureOrNull, isA<NetworkFailure>());
+      expect(c.read(hangoutsControllerProvider).valueOrNull!.length, 2);
+    });
+
+    test('togglePlanItem tracks pending key on the plan item only', () async {
+      final plan = HangoutPlanItem(
+        id: 'plan_1',
+        title: 'Chai & coffee catchup',
+        type: 'chai',
+        participantIds: const ['u_ananya'],
+      );
+      final joinedWithPlan = soon.copyWith(
+        attendeeIds: const ['u_ananya', 'u_rohan', 'me_gaurav'],
+        plans: [plan],
+      );
+      final pending = Completer<Result<Hangout, HangoutFailure>>();
+      when(
+        () => repo.fetchUpcomingHangouts(
+          now: any(named: 'now'),
+          offset: any(named: 'offset'),
+          limit: any(named: 'limit'),
+          includeEnded: any(named: 'includeEnded'),
+          forceRefresh: any(named: 'forceRefresh'),
+        ),
+      ).thenAnswer((_) async => Success([joinedWithPlan]));
+      when(
+        () => repo.togglePlanItem(
+          hangoutId: 'h_soon',
+          planId: 'plan_1',
+          userId: 'me_gaurav',
+        ),
+      ).thenAnswer((_) => pending.future);
+
+      final c = container();
+      addTearDown(c.dispose);
+      await c.read(hangoutsControllerProvider.future);
+
+      final call = c
+          .read(hangoutsControllerProvider.notifier)
+          .togglePlanItem('h_soon', 'plan_1');
+
+      final planKey = HangoutsController.planPendingKey('h_soon', 'plan_1');
+      expect(c.read(pendingActionIdsProvider), contains(planKey));
+      expect(c.read(pendingActionIdsProvider), isNot(contains('h_soon')));
+
+      pending.complete(
+        Success(
+          joinedWithPlan.copyWith(
+            plans: [
+              plan.copyWith(participantIds: const ['u_ananya', 'me_gaurav']),
+            ],
+          ),
+        ),
+      );
+      expect((await call)?.isSuccess, isTrue);
+      expect(c.read(pendingActionIdsProvider), isEmpty);
+    });
+
+    test('refresh clears pagination and refetches with forceRefresh=true', () async {
+      final c = container();
+      addTearDown(c.dispose);
+      await c.read(hangoutsControllerProvider.future);
+      c.read(hasMoreHangoutsProvider.notifier).state = true;
+
+      await c.read(hangoutsControllerProvider.notifier).refresh();
+
+      expect(c.read(hasMoreHangoutsProvider), isFalse);
+      verify(
+        () => repo.fetchUpcomingHangouts(
+          now: any(named: 'now'),
+          offset: 0,
+          limit: AppConstants.feedPageSize,
+          includeEnded: false,
+          forceRefresh: true,
+        ),
+      ).called(1);
     });
   });
 }

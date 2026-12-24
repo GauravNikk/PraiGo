@@ -34,9 +34,9 @@ class EmptyStateView extends StatelessWidget {
               width: 64,
               height: 64,
               decoration: BoxDecoration(
-                color: c.bgSurface,
+                // color: c.bgSurface,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: c.borderSubtle),
+                // border: Border.all(color: c.borderSubtle),
               ),
               child: Icon(icon, size: 30, color: c.accentPrimary),
             ),

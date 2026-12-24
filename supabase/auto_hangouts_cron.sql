@@ -3,6 +3,14 @@
 -- Creates a reusable function + schedules it every 6 hours so the campus feed
 -- always stays alive even if no students post.
 
+-- Ensure required lifecycle columns exist even if schema.sql wasn't re-run yet
+alter table public.hangouts add column if not exists duration_minutes int not null default 60;
+alter table public.hangouts add column if not exists ended_at timestamptz;
+alter table public.hangouts add column if not exists pending_request_ids jsonb not null default '[]'::jsonb;
+alter table public.hangouts add column if not exists plans jsonb not null default '[]'::jsonb;
+alter table public.hangouts add column if not exists latitude double precision;
+alter table public.hangouts add column if not exists longitude double precision;
+
 create or replace function public.seed_auto_main_admin_hangouts()
 returns int
 language plpgsql

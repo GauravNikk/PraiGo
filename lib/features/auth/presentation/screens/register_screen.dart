@@ -329,6 +329,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       TextField(
                         controller: _passwordCtrl,
                         obscureText: _obscure,
+                        maxLength: AuthRules.maxPasswordLength,
                         textInputAction: TextInputAction.done,
                         autofillHints: const [AutofillHints.newPassword],
                         onSubmitted: (_) => _submit(),
@@ -338,7 +339,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           }
                         },
                         decoration: InputDecoration(
-                          hintText: 'Min. 4 characters',
+                          hintText: '4–8 characters',
+                          counterText: '',
                           errorText: _passwordErr,
                           suffixIcon: IconButton(
                             onPressed: () =>

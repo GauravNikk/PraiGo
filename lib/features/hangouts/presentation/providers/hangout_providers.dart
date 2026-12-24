@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/config/app_env.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/utils/result.dart';
 import '../../../auth/domain/entities/user_profile.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/datasources/local_storage_source.dart';
@@ -97,9 +98,33 @@ final pendingActionIdsProvider =
 final hasMoreHangoutsProvider = StateProvider<bool>((ref) => false);
 final isLoadingMoreHangoutsProvider = StateProvider<bool>((ref) => false);
 
+final activeHangoutCountProvider = FutureProvider<int?>((ref) async {
+  final res = await ref
+      .read(hangoutRepositoryProvider)
+      .fetchActiveCount(now: ref.read(clockProvider)());
+  return switch (res) {
+    Success(:final value) => value,
+    Failure() => null,
+  };
+});
+
+final endedHangoutsProvider = FutureProvider<List<Hangout>>((ref) async {
+  final res = await ref
+      .read(hangoutRepositoryProvider)
+      .fetchEndedHangouts(now: ref.read(clockProvider)());
+  return switch (res) {
+    Success(:final value) => value,
+    Failure(:final failure) => throw failure,
+  };
+});
+
 final filteredHangoutsProvider = Provider<AsyncValue<List<Hangout>>>((ref) {
-  final feed = ref.watch(hangoutsControllerProvider);
   final filter = ref.watch(hangoutFilterProvider);
+  if (filter == HangoutFilter.ended) {
+    return ref.watch(endedHangoutsProvider);
+  }
+
+  final feed = ref.watch(hangoutsControllerProvider);
   final userId = ref.watch(currentUserIdProvider);
   final now = ref.watch(clockProvider)();
 
@@ -122,18 +147,29 @@ final filteredHangoutsProvider = Provider<AsyncValue<List<Hangout>>>((ref) {
       HangoutFilter.joined => HangoutRules.sortChronologically(
         items.where((h) => !h.isEndedAt(now) && h.isJoinedBy(userId)),
       ),
-      HangoutFilter.ended =>
-        (items.where((h) => h.isEndedAt(now)).toList()
-          ..sort((a, b) => (b.endedAt ?? b.endTime).compareTo(a.endedAt ?? a.endTime))),
+      HangoutFilter.ended => const <Hangout>[],
     };
   });
 });
 
 final hangoutByIdProvider = Provider.family<Hangout?, String>((ref, id) {
   final items = ref.watch(hangoutsControllerProvider).valueOrNull;
-  if (items == null) return null;
-  for (final h in items) {
-    if (h.id == id) return h;
+  if (items != null) {
+    for (final h in items) {
+      if (h.id == id) return h;
+    }
+  }
+  final ended = ref.watch(endedHangoutsProvider).valueOrNull;
+  if (ended != null) {
+    for (final h in ended) {
+      if (h.id == id) return h;
+    }
+  }
+  final history = ref.watch(userHistoryProvider).valueOrNull;
+  if (history != null) {
+    for (final h in history) {
+      if (h.id == id) return h;
+    }
   }
   return null;
 });
@@ -242,3 +278,17 @@ String maskEmail(String email) {
   final prefix = local.length <= 2 ? local[0] : local.substring(0, 2);
   return '$prefix***@${parts[1]}';
 }
+
+final userHistoryProvider = FutureProvider<List<Hangout>>((ref) async {
+  // Watch feed controller so history refreshes whenever plans change/end/delete.
+  ref.watch(hangoutsControllerProvider);
+  final userId = ref.watch(currentUserIdProvider);
+  final isMainAdmin = ref.watch(isMainAdminProvider);
+  final res = await ref
+      .read(hangoutRepositoryProvider)
+      .fetchHistoryHangouts(userId: userId, isMainAdmin: isMainAdmin);
+  return switch (res) {
+    Success(:final value) => value,
+    Failure(:final failure) => throw failure,
+  };
+});

@@ -17,6 +17,7 @@ class SupabaseHangoutRepository implements HangoutRepository {
     int offset = 0,
     int limit = AppConstants.feedPageSize,
     bool includeEnded = false,
+    bool forceRefresh = false,
   }) async {
     try {
       final t = now ?? DateTime.now();
@@ -24,14 +25,19 @@ class SupabaseHangoutRepository implements HangoutRepository {
           ? t.subtract(AppConstants.endedLookbackWindow)
           : t.subtract(AppConstants.defaultHangoutDuration * 2);
 
-      final rows = await _client
+      var query = _client
           .from('hangouts')
           .select('*, hangout_attendees(user_id)')
           .gte('start_time', earliest.toUtc().toIso8601String())
           .lte(
             'start_time',
             t.add(AppConstants.upcomingWindow).toUtc().toIso8601String(),
-          )
+          );
+      if (!includeEnded) {
+        query = query.isFilter('ended_at', null);
+      }
+
+      final rows = await query
           .order('start_time', ascending: true)
           .order('id', ascending: true)
           .range(offset, offset + limit - 1);
@@ -44,6 +50,69 @@ class SupabaseHangoutRepository implements HangoutRepository {
       return const Failure(
         NetworkFailure('Could not load hangouts from server.'),
       );
+    }
+  }
+
+  @override
+  Future<Result<List<Hangout>, HangoutFailure>> fetchEndedHangouts({
+    DateTime? now,
+    int limit = 60,
+  }) async {
+    try {
+      final t = now ?? DateTime.now();
+      final earliest = t.subtract(AppConstants.endedLookbackWindow);
+      final latest = t.add(AppConstants.upcomingWindow);
+
+      final rows = await _client
+          .from('hangouts')
+          .select('*, hangout_attendees(user_id)')
+          .gte('start_time', earliest.toUtc().toIso8601String())
+          .lte('start_time', latest.toUtc().toIso8601String())
+          .order('start_time', ascending: false)
+          .limit(limit * 2);
+
+      final ended = rows
+          .map((r) => HangoutDto.fromSupabaseRow(r).toEntity())
+          .where((h) => h.isEndedAt(t))
+          .toList()
+        ..sort((a, b) => (b.endedAt ?? b.endTime).compareTo(a.endedAt ?? a.endTime));
+
+      return Success(ended.take(limit).toList(growable: false));
+    } catch (_) {
+      return const Failure(
+        NetworkFailure('Could not load ended hangouts from server.'),
+      );
+    }
+  }
+
+  @override
+  Future<Result<int, HangoutFailure>> fetchActiveCount({DateTime? now}) async {
+    try {
+      final t = now ?? DateTime.now();
+      final earliest = t.subtract(AppConstants.defaultHangoutDuration * 2);
+      final latest = t.add(AppConstants.upcomingWindow);
+
+      final rows = await _client
+          .from('hangouts')
+          .select('start_time, duration_minutes, ended_at')
+          .isFilter('ended_at', null)
+          .gte('start_time', earliest.toUtc().toIso8601String())
+          .lte('start_time', latest.toUtc().toIso8601String());
+
+      var count = 0;
+      for (final row in rows) {
+        final start = DateTime.tryParse(row['start_time']?.toString() ?? '');
+        if (start == null) continue;
+        final mins =
+            (row['duration_minutes'] as num?)?.toInt() ??
+            AppConstants.defaultHangoutDuration.inMinutes;
+        if (t.isBefore(start.add(Duration(minutes: mins)))) {
+          count++;
+        }
+      }
+      return Success(count);
+    } catch (_) {
+      return const Failure(NetworkFailure('Could not count active hangouts.'));
     }
   }
 
@@ -63,6 +132,8 @@ class SupabaseHangoutRepository implements HangoutRepository {
           'p_host_name': h.hostName,
           'p_duration_minutes': h.duration.inMinutes,
           'p_plans': HangoutDto.serializePlans(h.plans),
+          'p_is_paid': h.isPaid,
+          'p_fee_amount': h.feeAmount,
         },
       );
       return Success(h);
@@ -105,6 +176,47 @@ class SupabaseHangoutRepository implements HangoutRepository {
     hangoutId,
     'Could not end hangout.',
   );
+
+  @override
+  Future<Result<void, HangoutFailure>> deleteHangout({
+    required String hangoutId,
+  }) async {
+    try {
+      await _client.rpc<void>(
+        'delete_hangout',
+        params: {'p_hangout_id': hangoutId},
+      );
+      return const Success(null);
+    } on PostgrestException catch (e) {
+      return Failure(_mapError(e));
+    } catch (_) {
+      return const Failure(NetworkFailure('Could not delete hangout.'));
+    }
+  }
+
+  @override
+  Future<Result<List<Hangout>, HangoutFailure>> fetchHistoryHangouts({
+    required String userId,
+    required bool isMainAdmin,
+  }) async {
+    try {
+      final rows = await _client
+          .from('hangouts')
+          .select('*, hangout_attendees(user_id)')
+          .order('start_time', ascending: false)
+          .limit(120);
+
+      final all = rows.map((r) => HangoutDto.fromSupabaseRow(r).toEntity());
+      final filtered = isMainAdmin
+          ? all
+          : all.where((h) => h.isHostedBy(userId) || h.isJoinedBy(userId));
+      return Success(filtered.toList(growable: false));
+    } catch (_) {
+      return const Failure(
+        NetworkFailure('Could not load hangout history.'),
+      );
+    }
+  }
 
   @override
   Future<Result<Hangout, HangoutFailure>> acceptRequest({

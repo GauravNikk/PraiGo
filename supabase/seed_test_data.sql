@@ -67,7 +67,7 @@ on conflict (id) do update set public = true;
 do $$
 declare
   -- Change to '123456' if keeping Supabase Auth minimum password length at 6
-  v_password constant text := '123456';
+  v_password constant text := '1234';
   v_hash text := crypt(v_password, gen_salt('bf'));
 
   v_emails text[] := array[

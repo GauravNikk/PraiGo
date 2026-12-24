@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/presentation/screens/admin_device_logs_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/onboarding_screen.dart';
 import '../../features/auth/presentation/screens/profile_screen.dart';
@@ -11,6 +12,7 @@ import '../../features/hangouts/domain/entities/hangout.dart';
 import '../../features/hangouts/presentation/screens/create_hangout_screen.dart';
 import '../../features/hangouts/presentation/screens/feed_screen.dart';
 import '../../features/hangouts/presentation/screens/hangout_detail_screen.dart';
+import '../../features/hangouts/presentation/screens/history_screen.dart';
 
 class AppRoutes {
   AppRoutes._();
@@ -20,6 +22,8 @@ class AppRoutes {
   static const login = 'login';
   static const register = 'register';
   static const feed = 'feed';
+  static const history = 'history';
+  static const adminDeviceLogs = 'adminDeviceLogs';
   static const profile = 'profile';
   static const userProfile = 'userProfile';
   static const createHangout = 'createHangout';
@@ -66,6 +70,16 @@ GoRouter createAppRouter() => GoRouter(
       name: AppRoutes.feed,
       path: '/',
       pageBuilder: (_, state) => _fadePage(state.pageKey, const FeedScreen()),
+    ),
+    GoRoute(
+      name: AppRoutes.history,
+      path: '/history',
+      builder: (_, _) => const HistoryScreen(),
+    ),
+    GoRoute(
+      name: AppRoutes.adminDeviceLogs,
+      path: '/admin/device-logs',
+      builder: (_, _) => const AdminDeviceLogsScreen(),
     ),
     GoRoute(
       name: AppRoutes.profile,

@@ -92,6 +92,16 @@ class HangoutCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     _categoryPill(c, category),
+                    const SizedBox(width: 6),
+                    _pill(
+                      c,
+                      hangout.feeLabel,
+                      hangout.isPaid
+                          ? c.statusLow.withValues(alpha: 0.14)
+                          : c.statusOpen.withValues(alpha: 0.12),
+                      hangout.isPaid ? c.statusLow : c.statusOpen,
+                      mono: true,
+                    ),
                     const Spacer(),
                     if (isEnded)
                       _pill(

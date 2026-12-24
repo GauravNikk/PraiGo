@@ -23,6 +23,8 @@ class MockSeedData {
             title: 'Adrak chai & cold coffee round',
             type: 'chai',
             participantIds: const ['u_ananya', 'u_rohan', 'u_meera'],
+            isPaid: true,
+            feeAmount: 40,
           ),
           HangoutPlanItem(
             id: 'p_chai_2',
@@ -42,6 +44,8 @@ class MockSeedData {
         hostName: 'Kabir',
         attendeeIds: const ['u_kabir', 'u_arjun', 'u_dev'],
         category: 'sports',
+        isPaid: true,
+        feeAmount: 50,
         plans: [
           HangoutPlanItem(
             id: 'p_bball_1',

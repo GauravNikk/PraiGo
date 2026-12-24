@@ -6,25 +6,35 @@ class HangoutPlanItem {
     required this.title,
     this.type = 'other',
     List<String> participantIds = const [],
+    this.isPaid = false,
+    this.feeAmount = 0,
   }) : participantIds = List.unmodifiable(participantIds);
 
   final String id;
   final String title;
   final String type; // chai | food | game | discussion | other
   final List<String> participantIds;
+  final bool isPaid;
+  final int feeAmount;
 
   bool isJoinedBy(String userId) => participantIds.contains(userId);
+
+  String get feeLabel => isPaid && feeAmount > 0 ? '₹$feeAmount' : 'Free';
 
   HangoutPlanItem copyWith({
     String? id,
     String? title,
     String? type,
     List<String>? participantIds,
+    bool? isPaid,
+    int? feeAmount,
   }) => HangoutPlanItem(
     id: id ?? this.id,
     title: title ?? this.title,
     type: type ?? this.type,
     participantIds: participantIds ?? this.participantIds,
+    isPaid: isPaid ?? this.isPaid,
+    feeAmount: feeAmount ?? this.feeAmount,
   );
 
   @override
@@ -34,6 +44,8 @@ class HangoutPlanItem {
     if (id != other.id ||
         title != other.title ||
         type != other.type ||
+        isPaid != other.isPaid ||
+        feeAmount != other.feeAmount ||
         participantIds.length != other.participantIds.length) {
       return false;
     }
@@ -44,8 +56,14 @@ class HangoutPlanItem {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, title, type, Object.hashAll(participantIds));
+  int get hashCode => Object.hash(
+    id,
+    title,
+    type,
+    isPaid,
+    feeAmount,
+    Object.hashAll(participantIds),
+  );
 }
 
 class Hangout {
@@ -65,6 +83,8 @@ class Hangout {
     List<HangoutPlanItem> plans = const [],
     this.latitude,
     this.longitude,
+    this.isPaid = false,
+    this.feeAmount = 0,
   }) : attendeeIds = List.unmodifiable(attendeeIds),
        pendingRequestIds = List.unmodifiable(pendingRequestIds),
        plans = List.unmodifiable(plans);
@@ -84,6 +104,8 @@ class Hangout {
   final List<HangoutPlanItem> plans;
   final double? latitude;
   final double? longitude;
+  final bool isPaid;
+  final int feeAmount;
 
   int get joinedCount => attendeeIds.length;
   int get spotsLeft => (maxPeople - attendeeIds.length).clamp(0, maxPeople);
@@ -91,6 +113,8 @@ class Hangout {
   DateTime get endTime => startTime.add(duration);
   DateTime get joinLeaveCutoff =>
       startTime.add(AppConstants.startedGraceBuffer);
+
+  String get feeLabel => isPaid && feeAmount > 0 ? '₹$feeAmount' : 'Free';
 
   bool isEndedAt(DateTime now) => endedAt != null || !now.isBefore(endTime);
 
@@ -124,6 +148,8 @@ class Hangout {
     List<HangoutPlanItem>? plans,
     double? latitude,
     double? longitude,
+    bool? isPaid,
+    int? feeAmount,
   }) => Hangout(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -140,6 +166,8 @@ class Hangout {
     plans: plans ?? this.plans,
     latitude: latitude ?? this.latitude,
     longitude: longitude ?? this.longitude,
+    isPaid: isPaid ?? this.isPaid,
+    feeAmount: feeAmount ?? this.feeAmount,
   );
 
   @override
@@ -155,6 +183,8 @@ class Hangout {
         hostName != other.hostName ||
         category != other.category ||
         duration != other.duration ||
+        isPaid != other.isPaid ||
+        feeAmount != other.feeAmount ||
         (endedAt == null) != (other.endedAt == null) ||
         (endedAt != null && !endedAt!.isAtSameMomentAs(other.endedAt!)) ||
         latitude != other.latitude ||
@@ -187,6 +217,8 @@ class Hangout {
     hostName,
     category,
     duration,
+    isPaid,
+    feeAmount,
     endedAt?.toUtc(),
     Object.hashAll(attendeeIds),
     Object.hashAll(pendingRequestIds),

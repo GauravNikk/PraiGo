@@ -31,12 +31,16 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
   final _titleCtrl = TextEditingController();
   final _placeCtrl = TextEditingController();
   final _planCtrl = TextEditingController();
+  final _feeCtrl = TextEditingController();
+  final _planFeeCtrl = TextEditingController();
 
   String _categoryId = CampusPresets.categories.first.id;
   Duration? _offset = const Duration(minutes: 30);
   DateTime? _customTime;
   Duration _duration = AppConstants.defaultHangoutDuration;
   int _maxPeople = AppConstants.defaultMaxPeople;
+  bool _isPaid = false;
+  bool _newPlanIsPaid = false;
   String _newPlanType = 'chai';
   final List<HangoutPlanItem> _plans = [];
   bool _saving = false;
@@ -55,12 +59,18 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
       _categoryId = t.category;
       _maxPeople = t.maxPeople;
       _duration = t.duration;
+      _isPaid = t.isPaid;
+      if (t.isPaid && t.feeAmount > 0) {
+        _feeCtrl.text = t.feeAmount.toString();
+      }
       _plans.addAll(
         t.plans.map(
           (p) => HangoutPlanItem(
             id: _uuid.v4(),
             title: p.title,
             type: p.type,
+            isPaid: p.isPaid,
+            feeAmount: p.feeAmount,
           ),
         ),
       );
@@ -72,6 +82,8 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
     _titleCtrl.dispose();
     _placeCtrl.dispose();
     _planCtrl.dispose();
+    _feeCtrl.dispose();
+    _planFeeCtrl.dispose();
     super.dispose();
   }
 
@@ -107,6 +119,9 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
   void _addPlan({String? title, String? type}) {
     final text = (title ?? _planCtrl.text).trim();
     if (text.isEmpty) return;
+    final parsedFee = _newPlanIsPaid
+        ? (int.tryParse(_planFeeCtrl.text.trim()) ?? 0)
+        : 0;
     HapticFeedback.selectionClick();
     setState(() {
       _plans.add(
@@ -114,9 +129,13 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
           id: _uuid.v4(),
           title: text,
           type: type ?? _newPlanType,
+          isPaid: _newPlanIsPaid && parsedFee > 0,
+          feeAmount: _newPlanIsPaid && parsedFee > 0 ? parsedFee : 0,
         ),
       );
       if (title == null) _planCtrl.clear();
+      _planFeeCtrl.clear();
+      _newPlanIsPaid = false;
     });
   }
 
@@ -168,6 +187,7 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
     if (!_validate(now)) return;
 
     setState(() => _saving = true);
+    final parsedFee = _isPaid ? (int.tryParse(_feeCtrl.text.trim()) ?? 0) : 0;
     final res = await ref
         .read(hangoutsControllerProvider.notifier)
         .createHangout(
@@ -178,6 +198,8 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
           category: _categoryId,
           duration: _duration,
           plans: _plans,
+          isPaid: _isPaid && parsedFee > 0,
+          feeAmount: _isPaid && parsedFee > 0 ? parsedFee : 0,
         );
 
     if (!mounted) return;
@@ -402,6 +424,45 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 18),
+                Text(
+                  'Hangout entry fee',
+                  style: AppTypography.label(c, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _pill(
+                      c,
+                      'Free',
+                      !_isPaid,
+                      () => setState(() => _isPaid = false),
+                    ),
+                    const SizedBox(width: 8),
+                    _pill(
+                      c,
+                      'Paid',
+                      _isPaid,
+                      () => setState(() => _isPaid = true),
+                    ),
+                    if (_isPaid) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _feeCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: const InputDecoration(
+                            prefixText: '₹ ',
+                            hintText: 'Amount',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: 20),
 
                 // Plans / activities builder
@@ -466,6 +527,45 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      selected: !_newPlanIsPaid,
+                      onSelected: (_) =>
+                          setState(() => _newPlanIsPaid = false),
+                      label: const Text('Free', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      selected: _newPlanIsPaid,
+                      onSelected: (_) => setState(() => _newPlanIsPaid = true),
+                      label: const Text('Paid', style: TextStyle(fontSize: 12)),
+                    ),
+                    if (_newPlanIsPaid) ...[
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 110,
+                        child: TextField(
+                          controller: _planFeeCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            prefixText: '₹ ',
+                            hintText: '50',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -508,6 +608,25 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
                             child: Text(
                               _plans[i].title,
                               style: AppTypography.label(c, fontSize: 13.5),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _plans[i].isPaid
+                                  ? c.statusLow.withValues(alpha: 0.14)
+                                  : c.statusOpen.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _plans[i].feeLabel,
+                              style: AppTypography.mono(
+                                _plans[i].isPaid ? c.statusLow : c.statusOpen,
+                                fontSize: 10.5,
+                              ),
                             ),
                           ),
                           IconButton(

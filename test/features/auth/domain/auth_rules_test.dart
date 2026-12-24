@@ -15,10 +15,15 @@ void main() {
       expect(AuthRules.validateEmail('gaurav@college.edu').isSuccess, isTrue);
     });
 
-    test('validates password', () {
+    test('validates password between 4 and 8 chars', () {
       expect(AuthRules.validatePassword('').failureOrNull?.field, 'password');
       expect(AuthRules.validatePassword('123').failureOrNull?.field, 'password');
       expect(AuthRules.validatePassword('1234').isSuccess, isTrue);
+      expect(AuthRules.validatePassword('12345678').isSuccess, isTrue);
+      expect(
+        AuthRules.validatePassword('123456789').failureOrNull?.field,
+        'password',
+      );
     });
   });
 }

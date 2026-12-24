@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shimmer_ui/shimmer_ui.dart';
@@ -29,6 +30,21 @@ class FeedScreen extends ConsumerStatefulWidget {
 
 class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _scrollCtrl = ScrollController();
+  final _secretTaps = <DateTime>[];
+
+  void _handleSecretTap() {
+    if (!ref.read(isMainAdminProvider)) return;
+    final now = DateTime.now();
+    _secretTaps.removeWhere(
+      (t) => now.difference(t) > const Duration(seconds: 2),
+    );
+    _secretTaps.add(now);
+    if (_secretTaps.length >= 4) {
+      _secretTaps.clear();
+      HapticFeedback.mediumImpact();
+      context.pushNamed(AppRoutes.adminDeviceLogs);
+    }
+  }
 
   @override
   void initState() {
@@ -43,6 +59,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   }
 
   void _onScroll() {
+    if (ref.read(hangoutFilterProvider) == HangoutFilter.ended) return;
     if (!_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
     if (pos.pixels >= pos.maxScrollExtent - 280) {
@@ -75,7 +92,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final joinedCount = all
         .where((h) => !h.isEndedAt(now) && h.isJoinedBy(userId))
         .length;
-    final activeCount = all.where((h) => !h.isEndedAt(now)).length;
+    final serverActiveCount = ref.watch(activeHangoutCountProvider).valueOrNull;
+    final activeCount =
+        serverActiveCount ?? all.where((h) => !h.isEndedAt(now)).length;
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
@@ -109,74 +128,12 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   parent: BouncingScrollPhysics(),
                 ),
                 slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.accentVolt,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  AppConstants.appName,
-                                  style: AppTypography.mono(
-                                    c.accentVoltInk,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                AppEnv.hasValidSupabaseConfig
-                                    ? 'Live campus feed'
-                                    : 'Local demo mode',
-                                style: AppTypography.mono(
-                                  c.textSecondary,
-                                  fontSize: 11,
-                                ),
-                              ),
-                              const Spacer(),
-                              if (profile != null)
-                                _ProfileButton(
-                                  profile: profile,
-                                  colors: c,
-                                  onTap: () =>
-                                      context.pushNamed(AppRoutes.profile),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Happening now',
-                            style: AppTypography.display(c, fontSize: 30),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Spontaneous hangouts in the next few hours.',
-                            style: AppTypography.body(c),
-                          ),
-                          const SizedBox(height: 16),
-                          TimeWindowFilterBar(
-                            selected: filter,
-                            totalCount: activeCount,
-                            joinedCount: joinedCount,
-                            onSelected: (f) => ref
-                                .read(hangoutFilterProvider.notifier)
-                                .select(f),
-                          ),
-                        ],
-                      ),
-                    ),
+                  _buildFeedSliverAppBar(
+                    c,
+                    profile: profile,
+                    filter: filter,
+                    activeCount: activeCount,
+                    joinedCount: joinedCount,
                   ),
                   filteredAsync.when(
                     loading: () => SliverPadding(
@@ -229,6 +186,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                               const SizedBox(height: 12),
                           itemBuilder: (context, i) {
                             if (i == hangouts.length) {
+                              if (filter == HangoutFilter.ended) {
+                                return const SizedBox.shrink();
+                              }
                               return _buildFooter(
                                 c,
                                 hasMore: hasMore,
@@ -263,6 +223,155 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     );
   }
 
+  SliverAppBar _buildFeedSliverAppBar(
+    AppColors c, {
+    required UserProfile? profile,
+    required HangoutFilter filter,
+    required int activeCount,
+    required int joinedCount,
+  }) {
+    const toolbarHeight = 56.0;
+    const bottomHeight = 65.0;
+    const expandedHeight = 200.0;
+    const minHeight = toolbarHeight + bottomHeight;
+
+    return SliverAppBar(
+      pinned: true,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      automaticallyImplyLeading: false,
+      backgroundColor: c.bgCanvas,
+      surfaceTintColor: Colors.transparent,
+      toolbarHeight: toolbarHeight,
+      expandedHeight: expandedHeight,
+      titleSpacing: 16,
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.accentVolt,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              AppConstants.appName,
+              style: AppTypography.mono(
+                c.accentVoltInk,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _handleSecretTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  AppEnv.hasValidSupabaseConfig
+                      ? 'Live campus feed'
+                      : 'Local demo mode',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.mono(c.textSecondary, fontSize: 11),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'My plans & history',
+          onPressed: () => context.pushNamed(AppRoutes.history),
+          icon: Icon(Icons.history_rounded, color: c.textPrimary),
+        ),
+        if (profile != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: _ProfileButton(
+                profile: profile,
+                colors: c,
+                onTap: () => context.pushNamed(AppRoutes.profile),
+              ),
+            ),
+          )
+        else
+          const SizedBox(width: 8),
+      ],
+      flexibleSpace: LayoutBuilder(
+        builder: (context, constraints) {
+          final currentH = constraints.biggest.height;
+          final collapseT =
+              ((expandedHeight - currentH) / (expandedHeight - minHeight))
+                  .clamp(0.0, 1.0);
+          final titleOpacity = (1.0 - collapseT * 1.65).clamp(0.0, 1.0);
+
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: bottomHeight + 8,
+                child: Opacity(
+                  opacity: titleOpacity,
+                  child: IgnorePointer(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Happening now',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.display(c, fontSize: 30),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Spontaneous hangouts in the next few hours.',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.body(c),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (collapseT > 0.85)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Divider(height: 1, color: c.borderSubtle),
+                ),
+            ],
+          );
+        },
+      ),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(bottomHeight),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 11),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TimeWindowFilterBar(
+              selected: filter,
+              totalCount: activeCount,
+              joinedCount: joinedCount,
+              onSelected: (f) =>
+                  ref.read(hangoutFilterProvider.notifier).select(f),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFooter(
     AppColors c, {
     required bool hasMore,
@@ -271,16 +380,13 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   }) {
     if (isLoadingMore) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: c.accentPrimary,
-            ),
-          ),
+        padding: const EdgeInsets.only(top: 4),
+        child: AutoShimmerScope(
+          isLoading: true,
+          direction: AutoShimmerDirection.diagonal,
+          baseColor: c.bgSurfaceAlt,
+          highlightColor: c.bgSurface,
+          child: const HangoutCardShimmer(),
         ),
       );
     }
