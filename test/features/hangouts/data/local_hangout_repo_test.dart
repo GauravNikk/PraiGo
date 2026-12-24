@@ -13,6 +13,7 @@ void main() {
       MockLocalHangoutRepository(
         LocalStorageSource(await SharedPreferences.getInstance()),
         latency: Duration.zero,
+        clock: () => now,
       );
 
   setUp(() => SharedPreferences.setMockInitialValues({}));

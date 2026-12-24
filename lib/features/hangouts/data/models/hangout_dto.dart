@@ -1,3 +1,4 @@
+import '../../../../core/constants/app_constants.dart';
 import '../../domain/entities/hangout.dart';
 
 class HangoutDto {
@@ -11,6 +12,12 @@ class HangoutDto {
     required this.hostName,
     required this.attendeeIds,
     required this.category,
+    this.durationMinutes = 60,
+    this.endedAt,
+    this.pendingRequestIds = const [],
+    this.plans = const [],
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -22,6 +29,12 @@ class HangoutDto {
   final String hostName;
   final List<String> attendeeIds;
   final String category;
+  final int durationMinutes;
+  final DateTime? endedAt;
+  final List<String> pendingRequestIds;
+  final List<HangoutPlanItem> plans;
+  final double? latitude;
+  final double? longitude;
 
   factory HangoutDto.fromEntity(Hangout h) => HangoutDto(
     id: h.id,
@@ -33,11 +46,22 @@ class HangoutDto {
     hostName: h.hostName,
     attendeeIds: h.attendeeIds,
     category: h.category,
+    durationMinutes: h.duration.inMinutes,
+    endedAt: h.endedAt,
+    pendingRequestIds: h.pendingRequestIds,
+    plans: h.plans,
+    latitude: h.latitude,
+    longitude: h.longitude,
   );
 
   factory HangoutDto.fromJson(Map<String, dynamic> json) {
     final rawIds = json['attendeeIds'] ?? json['attendee_ids'];
     final maxRaw = json['maxPeople'] ?? json['max_people'];
+    final durRaw = json['durationMinutes'] ?? json['duration_minutes'];
+    final endedRaw = json['endedAt'] ?? json['ended_at'];
+    final pendingRaw = json['pendingRequestIds'] ?? json['pending_request_ids'];
+    final plansRaw = json['plans'];
+
     return HangoutDto(
       id: json['id'].toString(),
       title: json['title'].toString(),
@@ -48,16 +72,28 @@ class HangoutDto {
       maxPeople: maxRaw is int ? maxRaw : int.parse(maxRaw.toString()),
       hostId: (json['hostId'] ?? json['host_id']).toString(),
       hostName: (json['hostName'] ?? json['host_name']).toString(),
-      attendeeIds: rawIds is List
-          ? rawIds.map((e) => e.toString()).toList(growable: false)
-          : const [],
+      attendeeIds: _stringList(rawIds),
       category: (json['category'] ?? 'chai').toString(),
+      durationMinutes: durRaw is int
+          ? durRaw
+          : int.tryParse(durRaw?.toString() ?? '') ??
+                AppConstants.defaultHangoutDuration.inMinutes,
+      endedAt: endedRaw != null && endedRaw.toString().isNotEmpty
+          ? DateTime.tryParse(endedRaw.toString())?.toLocal()
+          : null,
+      pendingRequestIds: _stringList(pendingRaw),
+      plans: _parsePlans(plansRaw),
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
     );
   }
 
   factory HangoutDto.fromSupabaseRow(Map<String, dynamic> row) {
     final rawAttendees = row['hangout_attendees'];
     final maxRaw = row['max_people'];
+    final durRaw = row['duration_minutes'];
+    final endedRaw = row['ended_at'];
+
     return HangoutDto(
       id: row['id'].toString(),
       title: row['title'].toString(),
@@ -74,8 +110,59 @@ class HangoutDto {
                 .toList(growable: false)
           : const [],
       category: (row['category'] ?? 'chai').toString(),
+      durationMinutes: durRaw is int
+          ? durRaw
+          : int.tryParse(durRaw?.toString() ?? '') ??
+                AppConstants.defaultHangoutDuration.inMinutes,
+      endedAt: endedRaw != null && endedRaw.toString().isNotEmpty
+          ? DateTime.tryParse(endedRaw.toString())?.toLocal()
+          : null,
+      pendingRequestIds: _stringList(row['pending_request_ids']),
+      plans: _parsePlans(row['plans']),
+      latitude: (row['latitude'] as num?)?.toDouble(),
+      longitude: (row['longitude'] as num?)?.toDouble(),
     );
   }
+
+  static List<String> _stringList(Object? raw) => raw is List
+      ? raw.map((e) => e.toString()).toList(growable: false)
+      : const [];
+
+  static List<HangoutPlanItem> _parsePlans(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <HangoutPlanItem>[];
+    for (final item in raw) {
+      if (item is Map) {
+        final map = Map<String, dynamic>.from(item);
+        final id = map['id']?.toString() ?? '';
+        final title = map['title']?.toString() ?? '';
+        if (id.isEmpty || title.isEmpty) continue;
+        out.add(
+          HangoutPlanItem(
+            id: id,
+            title: title,
+            type: (map['type'] ?? 'other').toString(),
+            participantIds: _stringList(
+              map['participantIds'] ?? map['participant_ids'],
+            ),
+          ),
+        );
+      }
+    }
+    return List.unmodifiable(out);
+  }
+
+  static List<Map<String, dynamic>> serializePlans(List<HangoutPlanItem> plans) =>
+      plans
+          .map(
+            (p) => {
+              'id': p.id,
+              'title': p.title,
+              'type': p.type,
+              'participantIds': p.participantIds,
+            },
+          )
+          .toList(growable: false);
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -87,6 +174,12 @@ class HangoutDto {
     'hostName': hostName,
     'attendeeIds': attendeeIds,
     'category': category,
+    'durationMinutes': durationMinutes,
+    'endedAt': endedAt?.toUtc().toIso8601String(),
+    'pendingRequestIds': pendingRequestIds,
+    'plans': serializePlans(plans),
+    'latitude': latitude,
+    'longitude': longitude,
   };
 
   Hangout toEntity() => Hangout(
@@ -99,5 +192,11 @@ class HangoutDto {
     hostName: hostName,
     attendeeIds: attendeeIds,
     category: category,
+    duration: Duration(minutes: durationMinutes),
+    endedAt: endedAt,
+    pendingRequestIds: pendingRequestIds,
+    plans: plans,
+    latitude: latitude,
+    longitude: longitude,
   );
 }

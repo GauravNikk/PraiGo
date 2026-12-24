@@ -16,16 +16,18 @@ class SupabaseHangoutRepository implements HangoutRepository {
     DateTime? now,
     int offset = 0,
     int limit = AppConstants.feedPageSize,
+    bool includeEnded = false,
   }) async {
     try {
       final t = now ?? DateTime.now();
+      final earliest = includeEnded
+          ? t.subtract(AppConstants.endedLookbackWindow)
+          : t.subtract(AppConstants.defaultHangoutDuration * 2);
+
       final rows = await _client
           .from('hangouts')
           .select('*, hangout_attendees(user_id)')
-          .gte(
-            'start_time',
-            t.subtract(AppConstants.startedGraceBuffer).toUtc().toIso8601String(),
-          )
+          .gte('start_time', earliest.toUtc().toIso8601String())
           .lte(
             'start_time',
             t.add(AppConstants.upcomingWindow).toUtc().toIso8601String(),
@@ -59,6 +61,8 @@ class SupabaseHangoutRepository implements HangoutRepository {
           'p_max_people': h.maxPeople,
           'p_host_id': h.hostId,
           'p_host_name': h.hostName,
+          'p_duration_minutes': h.duration.inMinutes,
+          'p_plans': HangoutDto.serializePlans(h.plans),
         },
       );
       return Success(h);
@@ -73,10 +77,10 @@ class SupabaseHangoutRepository implements HangoutRepository {
   Future<Result<Hangout, HangoutFailure>> joinHangout({
     required String hangoutId,
     required String userId,
-  }) => _callMembershipRpc(
+  }) => _rpc(
     'join_hangout',
+    {'p_hangout_id': hangoutId, 'p_user_id': userId},
     hangoutId,
-    userId,
     'Could not join hangout.',
   );
 
@@ -84,24 +88,77 @@ class SupabaseHangoutRepository implements HangoutRepository {
   Future<Result<Hangout, HangoutFailure>> leaveHangout({
     required String hangoutId,
     required String userId,
-  }) => _callMembershipRpc(
+  }) => _rpc(
     'leave_hangout',
+    {'p_hangout_id': hangoutId, 'p_user_id': userId},
     hangoutId,
-    userId,
     'Could not leave hangout.',
   );
 
-  Future<Result<Hangout, HangoutFailure>> _callMembershipRpc(
+  @override
+  Future<Result<Hangout, HangoutFailure>> endHangout({
+    required String hangoutId,
+    required DateTime endedAt,
+  }) => _rpc(
+    'end_hangout',
+    {'p_hangout_id': hangoutId},
+    hangoutId,
+    'Could not end hangout.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> acceptRequest({
+    required String hangoutId,
+    required String userId,
+  }) => _rpc(
+    'accept_hangout_request',
+    {'p_hangout_id': hangoutId, 'p_user_id': userId},
+    hangoutId,
+    'Could not accept request.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> rejectRequest({
+    required String hangoutId,
+    required String userId,
+  }) => _rpc(
+    'reject_hangout_request',
+    {'p_hangout_id': hangoutId, 'p_user_id': userId},
+    hangoutId,
+    'Could not decline request.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> removeAttendee({
+    required String hangoutId,
+    required String userId,
+  }) => _rpc(
+    'remove_hangout_attendee',
+    {'p_hangout_id': hangoutId, 'p_user_id': userId},
+    hangoutId,
+    'Could not remove member.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> togglePlanItem({
+    required String hangoutId,
+    required String planId,
+    required String userId,
+  }) => _rpc(
+    'toggle_plan_participant',
+    {'p_hangout_id': hangoutId, 'p_plan_id': planId, 'p_user_id': userId},
+    hangoutId,
+    'Could not update activity.',
+  );
+
+  Future<Result<Hangout, HangoutFailure>> _rpc(
     String fn,
+    Map<String, dynamic> params,
     String hangoutId,
-    String userId,
     String fallback,
   ) async {
     try {
-      await _client.rpc<void>(
-        fn,
-        params: {'p_hangout_id': hangoutId, 'p_user_id': userId},
-      );
+      await _client.rpc<void>(fn, params: params);
       return await _fetchById(hangoutId);
     } on PostgrestException catch (e) {
       return Failure(_mapError(e));
@@ -126,9 +183,18 @@ class SupabaseHangoutRepository implements HangoutRepository {
     if (msg.contains('hangout_full')) {
       return const HangoutFullFailure('Just filled up! Try another hangout.');
     }
+    if (msg.contains('hangout_ended')) return const HangoutEndedFailure();
+    if (msg.contains('late_window_closed')) {
+      return const LateWindowClosedFailure();
+    }
     if (msg.contains('already_joined')) return const AlreadyJoinedFailure();
     if (msg.contains('not_joined')) return const NotJoinedFailure();
     if (msg.contains('hangout_not_found')) return const HangoutNotFoundFailure();
-    return NetworkFailure(msg.isNotEmpty ? msg : 'Server error. Try again.');
+    if (msg.contains('cannot_remove_host')) {
+      return const ValidationFailure('Host cannot be removed.');
+    }
+    return NetworkFailure(
+      msg.isNotEmpty ? msg : 'Server error. Try again.',
+    );
   }
 }

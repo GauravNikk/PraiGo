@@ -22,6 +22,7 @@ class HangoutsController extends AsyncNotifier<List<Hangout>> {
           now: ref.read(clockProvider)(),
           offset: offset,
           limit: AppConstants.feedPageSize,
+          includeEnded: true,
         );
 
     return switch (result) {
@@ -76,6 +77,8 @@ class HangoutsController extends AsyncNotifier<List<Hangout>> {
     required DateTime startTime,
     required int maxPeople,
     required String category,
+    Duration duration = AppConstants.defaultHangoutDuration,
+    List<HangoutPlanItem> plans = const [],
   }) async {
     final built = HangoutRules.buildNewHangout(
       id: _uuid.v4(),
@@ -87,6 +90,8 @@ class HangoutsController extends AsyncNotifier<List<Hangout>> {
       hostName: ref.read(currentUserNameProvider),
       category: category,
       now: ref.read(clockProvider)(),
+      duration: duration,
+      plans: plans,
     );
     if (built case Failure(:final failure)) return Failure(failure);
 
@@ -99,22 +104,106 @@ class HangoutsController extends AsyncNotifier<List<Hangout>> {
     return res;
   }
 
-  Future<Result<void, HangoutFailure>?> join(String hangoutId) => _updateMember(
-    hangoutId,
-    (h, uid) => HangoutRules.applyJoin(h, uid),
-    (uid) => ref
-        .read(hangoutRepositoryProvider)
-        .joinHangout(hangoutId: hangoutId, userId: uid),
-  );
+  Future<Result<void, HangoutFailure>?> join(String hangoutId) {
+    final now = ref.read(clockProvider)();
+    return _updateMember(
+      hangoutId,
+      (h, uid) => HangoutRules.applyJoin(h, uid, now: now),
+      (uid) => ref
+          .read(hangoutRepositoryProvider)
+          .joinHangout(hangoutId: hangoutId, userId: uid),
+    );
+  }
 
-  Future<Result<void, HangoutFailure>?> leave(String hangoutId) =>
-      _updateMember(
-        hangoutId,
-        (h, uid) => HangoutRules.applyLeave(h, uid),
-        (uid) => ref
-            .read(hangoutRepositoryProvider)
-            .leaveHangout(hangoutId: hangoutId, userId: uid),
-      );
+  Future<Result<void, HangoutFailure>?> leave(String hangoutId) {
+    final now = ref.read(clockProvider)();
+    return _updateMember(
+      hangoutId,
+      (h, uid) => HangoutRules.applyLeave(h, uid, now: now),
+      (uid) => ref
+          .read(hangoutRepositoryProvider)
+          .leaveHangout(hangoutId: hangoutId, userId: uid),
+    );
+  }
+
+  Future<Result<void, HangoutFailure>?> endHangout(String hangoutId) {
+    final now = ref.read(clockProvider)();
+    final isMainAdmin = ref.read(isMainAdminProvider);
+    return _updateMember(
+      hangoutId,
+      (h, uid) => h.canManage(uid, isMainAdmin: isMainAdmin)
+          ? HangoutRules.applyEndHangout(h, now)
+          : const Failure(NotAuthorizedFailure()),
+      (_) => ref
+          .read(hangoutRepositoryProvider)
+          .endHangout(hangoutId: hangoutId, endedAt: now),
+    );
+  }
+
+  Future<Result<void, HangoutFailure>?> acceptRequest(
+    String hangoutId,
+    String targetUserId,
+  ) {
+    final now = ref.read(clockProvider)();
+    final isMainAdmin = ref.read(isMainAdminProvider);
+    return _updateMember(
+      hangoutId,
+      (h, uid) => h.canManage(uid, isMainAdmin: isMainAdmin)
+          ? HangoutRules.applyAcceptRequest(h, targetUserId, now: now)
+          : const Failure(NotAuthorizedFailure()),
+      (_) => ref
+          .read(hangoutRepositoryProvider)
+          .acceptRequest(hangoutId: hangoutId, userId: targetUserId),
+    );
+  }
+
+  Future<Result<void, HangoutFailure>?> rejectRequest(
+    String hangoutId,
+    String targetUserId,
+  ) {
+    final isMainAdmin = ref.read(isMainAdminProvider);
+    return _updateMember(
+      hangoutId,
+      (h, uid) => h.canManage(uid, isMainAdmin: isMainAdmin)
+          ? HangoutRules.applyRejectRequest(h, targetUserId)
+          : const Failure(NotAuthorizedFailure()),
+      (_) => ref
+          .read(hangoutRepositoryProvider)
+          .rejectRequest(hangoutId: hangoutId, userId: targetUserId),
+    );
+  }
+
+  Future<Result<void, HangoutFailure>?> removeAttendee(
+    String hangoutId,
+    String targetUserId,
+  ) {
+    final now = ref.read(clockProvider)();
+    final isMainAdmin = ref.read(isMainAdminProvider);
+    return _updateMember(
+      hangoutId,
+      (h, uid) => h.canManage(uid, isMainAdmin: isMainAdmin)
+          ? HangoutRules.applyRemoveAttendee(h, targetUserId, now: now)
+          : const Failure(NotAuthorizedFailure()),
+      (_) => ref
+          .read(hangoutRepositoryProvider)
+          .removeAttendee(hangoutId: hangoutId, userId: targetUserId),
+    );
+  }
+
+  Future<Result<void, HangoutFailure>?> togglePlanItem(
+    String hangoutId,
+    String planId,
+  ) {
+    final now = ref.read(clockProvider)();
+    return _updateMember(
+      hangoutId,
+      (h, uid) =>
+          HangoutRules.applyTogglePlanParticipation(h, planId, uid, now: now),
+      (uid) => ref
+          .read(hangoutRepositoryProvider)
+          .togglePlanItem(hangoutId: hangoutId, planId: planId, userId: uid),
+    );
+  }
 
   Future<Result<void, HangoutFailure>?> _updateMember(
     String hangoutId,

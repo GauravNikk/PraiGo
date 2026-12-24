@@ -101,6 +101,30 @@ class CampusPresets {
     'u_sid': 'Sid',
   };
 
+  static const planTypeOptions = [
+    (id: 'chai', label: 'Chai / Coffee', icon: Icons.local_cafe_rounded),
+    (id: 'food', label: 'Snacks / Food', icon: Icons.fastfood_rounded),
+    (id: 'game', label: 'Game / Sport', icon: Icons.sports_esports_rounded),
+    (id: 'discussion', label: 'Topic Talk', icon: Icons.forum_rounded),
+    (id: 'other', label: 'Activity', icon: Icons.auto_awesome_rounded),
+  ];
+
+  static const quickPlanTemplates = [
+    (title: 'Adrak chai & coffee round', type: 'chai'),
+    (title: 'Quick UNO / Codenames', type: 'game'),
+    (title: 'Open topic discussion', type: 'discussion'),
+    (title: 'Maggi & samosa run', type: 'food'),
+    (title: 'Playlist & photo walk', type: 'other'),
+  ];
+
+  static IconData planIcon(String type) => switch (type) {
+    'chai' => Icons.local_cafe_rounded,
+    'food' => Icons.fastfood_rounded,
+    'game' => Icons.sports_esports_rounded,
+    'discussion' => Icons.forum_rounded,
+    _ => Icons.auto_awesome_rounded,
+  };
+
   static HangoutCategoryPreset categoryFor(String id) =>
       categories.firstWhere((c) => c.id == id, orElse: () => categories.first);
 

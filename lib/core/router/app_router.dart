@@ -7,6 +7,7 @@ import '../../features/auth/presentation/screens/profile_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
 import '../../features/auth/presentation/screens/user_profile_screen.dart';
+import '../../features/hangouts/domain/entities/hangout.dart';
 import '../../features/hangouts/presentation/screens/create_hangout_screen.dart';
 import '../../features/hangouts/presentation/screens/feed_screen.dart';
 import '../../features/hangouts/presentation/screens/hangout_detail_screen.dart';
@@ -83,7 +84,9 @@ GoRouter createAppRouter() => GoRouter(
       pageBuilder: (_, state) => CustomTransitionPage<void>(
         key: state.pageKey,
         fullscreenDialog: true,
-        child: const CreateHangoutScreen(),
+        child: CreateHangoutScreen(
+          template: state.extra is Hangout ? state.extra! as Hangout : null,
+        ),
         transitionsBuilder: (_, animation, _, child) => SlideTransition(
           position: Tween(
             begin: const Offset(0, 1),

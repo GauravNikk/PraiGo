@@ -72,7 +72,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final now = ref.watch(clockProvider)();
     final profile = ref.watch(authControllerProvider).valueOrNull;
 
-    final joinedCount = all.where((h) => h.isJoinedBy(userId)).length;
+    final joinedCount = all
+        .where((h) => !h.isEndedAt(now) && h.isJoinedBy(userId))
+        .length;
+    final activeCount = all.where((h) => !h.isEndedAt(now)).length;
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
@@ -165,7 +168,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                           const SizedBox(height: 16),
                           TimeWindowFilterBar(
                             selected: filter,
-                            totalCount: all.length,
+                            totalCount: activeCount,
                             joinedCount: joinedCount,
                             onSelected: (f) => ref
                                 .read(hangoutFilterProvider.notifier)
@@ -328,6 +331,14 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
       title: 'Quiet in the next hour.',
       subtitle: 'Check all upcoming hangouts or kick off something quick.',
       actionLabel: 'View all',
+      onAction: () =>
+          ref.read(hangoutFilterProvider.notifier).select(HangoutFilter.all),
+    ),
+    HangoutFilter.ended => EmptyStateView(
+      icon: Icons.history_rounded,
+      title: 'No ended hangouts yet.',
+      subtitle: 'Past hangouts and their recaps will appear here.',
+      actionLabel: 'View live feed',
       onAction: () =>
           ref.read(hangoutFilterProvider.notifier).select(HangoutFilter.all),
     ),

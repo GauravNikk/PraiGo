@@ -28,6 +28,24 @@ final class HangoutNotFoundFailure extends HangoutFailure {
   ]);
 }
 
+final class HangoutEndedFailure extends HangoutFailure {
+  const HangoutEndedFailure([
+    super.message = 'This hangout has already ended.',
+  ]);
+}
+
+final class LateWindowClosedFailure extends HangoutFailure {
+  const LateWindowClosedFailure([
+    super.message = 'The 5-minute window to join or leave has closed.',
+  ]);
+}
+
+final class NotAuthorizedFailure extends HangoutFailure {
+  const NotAuthorizedFailure([
+    super.message = 'Only the host or admin can do this.',
+  ]);
+}
+
 final class ValidationFailure extends HangoutFailure {
   const ValidationFailure(super.message, {this.field});
   final String? field;

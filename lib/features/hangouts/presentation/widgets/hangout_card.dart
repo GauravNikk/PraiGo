@@ -36,9 +36,18 @@ class HangoutCard extends StatelessWidget {
     final category = CampusPresets.categoryFor(hangout.category);
     final isJoined = hangout.isJoinedBy(currentUserId);
     final isFull = hangout.isFull;
-    final relative = TimeFormatter.relativeBadge(hangout.startTime, now);
+    final isEnded = hangout.isEndedAt(now);
+    final isLateClosed = hangout.isLateWindowClosedAt(now);
+    final relative = isEnded
+        ? 'Ended'
+        : isLateClosed
+        ? 'Join closed'
+        : TimeFormatter.relativeBadge(hangout.startTime, now);
     final exact = TimeFormatter.exactLabel(hangout.startTime, now);
-    final isSoon = hangout.startTime.difference(now).inMinutes <= 30;
+    final isSoon =
+        !isEnded &&
+        !isLateClosed &&
+        hangout.startTime.difference(now).inMinutes <= 30;
 
     return Semantics(
       container: true,
@@ -69,16 +78,29 @@ class HangoutCard extends StatelessWidget {
                     _pill(
                       c,
                       relative,
-                      isSoon
+                      isEnded || isLateClosed
+                          ? c.statusFull.withValues(alpha: 0.14)
+                          : isSoon
                           ? c.accentPrimary.withValues(alpha: 0.12)
                           : c.bgSurfaceAlt,
-                      isSoon ? c.accentPrimary : c.textPrimary,
+                      isEnded || isLateClosed
+                          ? c.textSecondary
+                          : isSoon
+                          ? c.accentPrimary
+                          : c.textPrimary,
                       mono: true,
                     ),
                     const SizedBox(width: 8),
                     _categoryPill(c, category),
                     const Spacer(),
-                    if (isJoined)
+                    if (isEnded)
+                      _pill(
+                        c,
+                        isJoined ? 'Recap ready' : 'Ended',
+                        isJoined ? c.accentVolt : c.statusFull.withValues(alpha: 0.14),
+                        isJoined ? c.accentVoltInk : c.textSecondary,
+                      )
+                    else if (isJoined)
                       _pill(c, "You're in", c.accentVolt, c.accentVoltInk)
                     else if (isFull)
                       _pill(
@@ -161,7 +183,13 @@ class HangoutCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    _buildCta(c, isJoined: isJoined, isFull: isFull),
+                    _buildCta(
+                      c,
+                      isJoined: isJoined,
+                      isFull: isFull,
+                      isEnded: isEnded,
+                      isLateClosed: isLateClosed,
+                    ),
                   ],
                 ),
               ],
@@ -223,9 +251,39 @@ class HangoutCard extends StatelessWidget {
     AppColors c, {
     required bool isJoined,
     required bool isFull,
+    required bool isEnded,
+    required bool isLateClosed,
   }) {
-    final disabled = (!isJoined && isFull) || isPending;
-    final label = isJoined
+    if (isEnded) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: AppConstants.minTouchTarget,
+          minWidth: 82,
+        ),
+        child: TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            backgroundColor: isJoined ? c.textPrimary : c.bgSurfaceAlt,
+            foregroundColor: isJoined ? c.bgCanvas : c.textSecondary,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+          child: Text(
+            isJoined ? 'Recap' : 'View',
+            style: AppTypography.label(c, fontSize: 13.5).copyWith(
+              color: isJoined ? c.bgCanvas : c.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final disabled = isLateClosed || (!isJoined && isFull) || isPending;
+    final label = isLateClosed
+        ? 'Closed'
+        : isJoined
         ? 'Leave'
         : isFull
         ? 'Full'

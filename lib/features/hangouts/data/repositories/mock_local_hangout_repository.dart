@@ -12,10 +12,12 @@ class MockLocalHangoutRepository implements HangoutRepository {
   MockLocalHangoutRepository(
     this._storage, {
     this.latency = AppConstants.mockFetchDelay,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final LocalStorageSource _storage;
   final Duration latency;
+  final DateTime Function() _clock;
   List<Hangout>? _cache;
 
   Future<List<Hangout>> _load(DateTime now) async {
@@ -45,18 +47,27 @@ class MockLocalHangoutRepository implements HangoutRepository {
     DateTime? now,
     int offset = 0,
     int limit = AppConstants.feedPageSize,
+    bool includeEnded = false,
   }) async {
     if (latency > Duration.zero) {
       await Future<void>.delayed(latency);
     }
     try {
-      final refTime = now ?? DateTime.now();
+      final refTime = now ?? _clock();
       final all = await _load(refTime);
-      final sorted = HangoutRules.sortChronologically(
-        all.where((h) => HangoutRules.isUpcomingWithinWindow(h, refTime)),
-      );
-      final page = sorted.skip(offset).take(limit).toList(growable: false);
-      return Success(page);
+      final filtered = includeEnded
+          ? all.where(
+              (h) =>
+                  !h.startTime.isBefore(
+                    refTime.subtract(AppConstants.endedLookbackWindow),
+                  ) &&
+                  !h.startTime.isAfter(
+                    refTime.add(AppConstants.upcomingWindow),
+                  ),
+            )
+          : all.where((h) => HangoutRules.isUpcomingWithinWindow(h, refTime));
+      final sorted = HangoutRules.sortChronologically(filtered);
+      return Success(sorted.skip(offset).take(limit).toList(growable: false));
     } catch (_) {
       return const Failure(NetworkFailure('Failed to load local hangouts.'));
     }
@@ -66,7 +77,7 @@ class MockLocalHangoutRepository implements HangoutRepository {
   Future<Result<Hangout, HangoutFailure>> createHangout(Hangout hangout) async {
     try {
       final next = HangoutRules.sortChronologically([
-        ...await _load(DateTime.now()),
+        ...await _load(_clock()),
         hangout,
       ]);
       _cache = next;
@@ -81,13 +92,77 @@ class MockLocalHangoutRepository implements HangoutRepository {
   Future<Result<Hangout, HangoutFailure>> joinHangout({
     required String hangoutId,
     required String userId,
-  }) => _mutate(hangoutId, (h) => HangoutRules.applyJoin(h, userId), 'Could not join right now.');
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyJoin(h, userId, now: _clock()),
+    'Could not join right now.',
+  );
 
   @override
   Future<Result<Hangout, HangoutFailure>> leaveHangout({
     required String hangoutId,
     required String userId,
-  }) => _mutate(hangoutId, (h) => HangoutRules.applyLeave(h, userId), 'Could not leave right now.');
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyLeave(h, userId, now: _clock()),
+    'Could not leave right now.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> endHangout({
+    required String hangoutId,
+    required DateTime endedAt,
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyEndHangout(h, endedAt),
+    'Could not end hangout.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> acceptRequest({
+    required String hangoutId,
+    required String userId,
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyAcceptRequest(h, userId, now: _clock()),
+    'Could not accept request.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> rejectRequest({
+    required String hangoutId,
+    required String userId,
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyRejectRequest(h, userId),
+    'Could not decline request.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> removeAttendee({
+    required String hangoutId,
+    required String userId,
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyRemoveAttendee(h, userId, now: _clock()),
+    'Could not remove member.',
+  );
+
+  @override
+  Future<Result<Hangout, HangoutFailure>> togglePlanItem({
+    required String hangoutId,
+    required String planId,
+    required String userId,
+  }) => _mutate(
+    hangoutId,
+    (h) => HangoutRules.applyTogglePlanParticipation(
+      h,
+      planId,
+      userId,
+      now: _clock(),
+    ),
+    'Could not update activity.',
+  );
 
   Future<Result<Hangout, HangoutFailure>> _mutate(
     String hangoutId,
@@ -95,7 +170,7 @@ class MockLocalHangoutRepository implements HangoutRepository {
     String fallbackError,
   ) async {
     try {
-      final all = await _load(DateTime.now());
+      final all = await _load(_clock());
       final idx = all.indexWhere((h) => h.id == hangoutId);
       if (idx == -1) return const Failure(HangoutNotFoundFailure());
 

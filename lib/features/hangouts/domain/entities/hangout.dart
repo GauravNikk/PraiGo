@@ -1,3 +1,53 @@
+import '../../../../core/constants/app_constants.dart';
+
+class HangoutPlanItem {
+  HangoutPlanItem({
+    required this.id,
+    required this.title,
+    this.type = 'other',
+    List<String> participantIds = const [],
+  }) : participantIds = List.unmodifiable(participantIds);
+
+  final String id;
+  final String title;
+  final String type; // chai | food | game | discussion | other
+  final List<String> participantIds;
+
+  bool isJoinedBy(String userId) => participantIds.contains(userId);
+
+  HangoutPlanItem copyWith({
+    String? id,
+    String? title,
+    String? type,
+    List<String>? participantIds,
+  }) => HangoutPlanItem(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    type: type ?? this.type,
+    participantIds: participantIds ?? this.participantIds,
+  );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! HangoutPlanItem) return false;
+    if (id != other.id ||
+        title != other.title ||
+        type != other.type ||
+        participantIds.length != other.participantIds.length) {
+      return false;
+    }
+    for (var i = 0; i < participantIds.length; i++) {
+      if (participantIds[i] != other.participantIds[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, title, type, Object.hashAll(participantIds));
+}
+
 class Hangout {
   Hangout({
     required this.id,
@@ -9,7 +59,15 @@ class Hangout {
     required this.hostName,
     required List<String> attendeeIds,
     this.category = 'chai',
-  }) : attendeeIds = List.unmodifiable(attendeeIds);
+    this.duration = AppConstants.defaultHangoutDuration,
+    this.endedAt,
+    List<String> pendingRequestIds = const [],
+    List<HangoutPlanItem> plans = const [],
+    this.latitude,
+    this.longitude,
+  }) : attendeeIds = List.unmodifiable(attendeeIds),
+       pendingRequestIds = List.unmodifiable(pendingRequestIds),
+       plans = List.unmodifiable(plans);
 
   final String id;
   final String title;
@@ -20,12 +78,34 @@ class Hangout {
   final String hostName;
   final List<String> attendeeIds;
   final String category;
+  final Duration duration;
+  final DateTime? endedAt;
+  final List<String> pendingRequestIds;
+  final List<HangoutPlanItem> plans;
+  final double? latitude;
+  final double? longitude;
 
   int get joinedCount => attendeeIds.length;
   int get spotsLeft => (maxPeople - attendeeIds.length).clamp(0, maxPeople);
   bool get isFull => spotsLeft == 0;
+  DateTime get endTime => startTime.add(duration);
+  DateTime get joinLeaveCutoff =>
+      startTime.add(AppConstants.startedGraceBuffer);
+
+  bool isEndedAt(DateTime now) => endedAt != null || !now.isBefore(endTime);
+
+  bool isLateWindowClosedAt(DateTime now) =>
+      !isEndedAt(now) && !now.isBefore(joinLeaveCutoff);
+
+  bool isJoinLeaveOpenAt(DateTime now) =>
+      !isEndedAt(now) && now.isBefore(joinLeaveCutoff);
+
   bool isJoinedBy(String userId) => attendeeIds.contains(userId);
+  bool isRequestedBy(String userId) => pendingRequestIds.contains(userId);
   bool isHostedBy(String userId) => hostId == userId;
+
+  bool canManage(String userId, {required bool isMainAdmin}) =>
+      isMainAdmin || isHostedBy(userId);
 
   Hangout copyWith({
     String? id,
@@ -37,6 +117,13 @@ class Hangout {
     String? hostName,
     List<String>? attendeeIds,
     String? category,
+    Duration? duration,
+    DateTime? endedAt,
+    bool clearEndedAt = false,
+    List<String>? pendingRequestIds,
+    List<HangoutPlanItem>? plans,
+    double? latitude,
+    double? longitude,
   }) => Hangout(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -47,6 +134,12 @@ class Hangout {
     hostName: hostName ?? this.hostName,
     attendeeIds: attendeeIds ?? this.attendeeIds,
     category: category ?? this.category,
+    duration: duration ?? this.duration,
+    endedAt: clearEndedAt ? null : (endedAt ?? this.endedAt),
+    pendingRequestIds: pendingRequestIds ?? this.pendingRequestIds,
+    plans: plans ?? this.plans,
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
   );
 
   @override
@@ -61,11 +154,24 @@ class Hangout {
         hostId != other.hostId ||
         hostName != other.hostName ||
         category != other.category ||
-        attendeeIds.length != other.attendeeIds.length) {
+        duration != other.duration ||
+        (endedAt == null) != (other.endedAt == null) ||
+        (endedAt != null && !endedAt!.isAtSameMomentAs(other.endedAt!)) ||
+        latitude != other.latitude ||
+        longitude != other.longitude ||
+        attendeeIds.length != other.attendeeIds.length ||
+        pendingRequestIds.length != other.pendingRequestIds.length ||
+        plans.length != other.plans.length) {
       return false;
     }
     for (var i = 0; i < attendeeIds.length; i++) {
       if (attendeeIds[i] != other.attendeeIds[i]) return false;
+    }
+    for (var i = 0; i < pendingRequestIds.length; i++) {
+      if (pendingRequestIds[i] != other.pendingRequestIds[i]) return false;
+    }
+    for (var i = 0; i < plans.length; i++) {
+      if (plans[i] != other.plans[i]) return false;
     }
     return true;
   }
@@ -80,6 +186,10 @@ class Hangout {
     hostId,
     hostName,
     category,
+    duration,
+    endedAt?.toUtc(),
     Object.hashAll(attendeeIds),
+    Object.hashAll(pendingRequestIds),
+    Object.hashAll(plans),
   );
 }

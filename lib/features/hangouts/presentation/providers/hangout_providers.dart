@@ -17,7 +17,8 @@ import 'hangouts_controller.dart';
 enum HangoutFilter {
   all('All'),
   nextHour('Next 1 hr'),
-  joined('Joined');
+  joined('Joined'),
+  ended('Ended');
 
   const HangoutFilter(this.label);
   final String label;
@@ -47,6 +48,12 @@ final currentUserNameProvider = Provider<String>((ref) {
     if (name is String && name.trim().isNotEmpty) return name.trim();
   }
   return AppConstants.mockCurrentUserName;
+});
+
+final isMainAdminProvider = Provider<bool>((ref) {
+  final email = ref.watch(authControllerProvider).valueOrNull?.email;
+  if (email == null) return false;
+  return AppConstants.mainAdminEmails.contains(email.trim().toLowerCase());
 });
 
 final hangoutRepositoryProvider = Provider<HangoutRepository>((ref) {
@@ -97,21 +104,27 @@ final filteredHangoutsProvider = Provider<AsyncValue<List<Hangout>>>((ref) {
   final now = ref.watch(clockProvider)();
 
   return feed.whenData((items) {
-    final sorted = HangoutRules.sortChronologically(items);
     return switch (filter) {
-      HangoutFilter.all => sorted,
-      HangoutFilter.nextHour =>
-        sorted
-            .where(
-              (h) => HangoutRules.isUpcomingWithinWindow(
+      HangoutFilter.all => HangoutRules.sortChronologically(
+        items.where((h) => !h.isEndedAt(now)),
+      ),
+      HangoutFilter.nextHour => HangoutRules.sortChronologically(
+        items.where(
+          (h) =>
+              !h.isEndedAt(now) &&
+              HangoutRules.isUpcomingWithinWindow(
                 h,
                 now,
                 window: AppConstants.nextHourWindow,
               ),
-            )
-            .toList(growable: false),
-      HangoutFilter.joined =>
-        sorted.where((h) => h.isJoinedBy(userId)).toList(growable: false),
+        ),
+      ),
+      HangoutFilter.joined => HangoutRules.sortChronologically(
+        items.where((h) => !h.isEndedAt(now) && h.isJoinedBy(userId)),
+      ),
+      HangoutFilter.ended =>
+        (items.where((h) => h.isEndedAt(now)).toList()
+          ..sort((a, b) => (b.endedAt ?? b.endTime).compareTo(a.endedAt ?? a.endTime))),
     };
   });
 });

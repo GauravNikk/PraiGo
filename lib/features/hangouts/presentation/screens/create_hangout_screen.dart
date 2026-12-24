@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/campus_presets.dart';
@@ -16,7 +17,8 @@ import '../providers/hangout_providers.dart';
 import '../providers/hangouts_controller.dart';
 
 class CreateHangoutScreen extends ConsumerStatefulWidget {
-  const CreateHangoutScreen({super.key});
+  const CreateHangoutScreen({super.key, this.template});
+  final Hangout? template;
 
   @override
   ConsumerState<CreateHangoutScreen> createState() =>
@@ -24,13 +26,19 @@ class CreateHangoutScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
+  static const _uuid = Uuid();
+
   final _titleCtrl = TextEditingController();
   final _placeCtrl = TextEditingController();
+  final _planCtrl = TextEditingController();
 
   String _categoryId = CampusPresets.categories.first.id;
   Duration? _offset = const Duration(minutes: 30);
   DateTime? _customTime;
+  Duration _duration = AppConstants.defaultHangoutDuration;
   int _maxPeople = AppConstants.defaultMaxPeople;
+  String _newPlanType = 'chai';
+  final List<HangoutPlanItem> _plans = [];
   bool _saving = false;
 
   String? _titleErr;
@@ -38,9 +46,32 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
   String? _timeErr;
 
   @override
+  void initState() {
+    super.initState();
+    final t = widget.template;
+    if (t != null) {
+      _titleCtrl.text = t.title;
+      _placeCtrl.text = t.place;
+      _categoryId = t.category;
+      _maxPeople = t.maxPeople;
+      _duration = t.duration;
+      _plans.addAll(
+        t.plans.map(
+          (p) => HangoutPlanItem(
+            id: _uuid.v4(),
+            title: p.title,
+            type: p.type,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
   void dispose() {
     _titleCtrl.dispose();
     _placeCtrl.dispose();
+    _planCtrl.dispose();
     super.dispose();
   }
 
@@ -70,6 +101,22 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
       _offset = null;
       _customTime = chosen;
       _timeErr = null;
+    });
+  }
+
+  void _addPlan({String? title, String? type}) {
+    final text = (title ?? _planCtrl.text).trim();
+    if (text.isEmpty) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _plans.add(
+        HangoutPlanItem(
+          id: _uuid.v4(),
+          title: text,
+          type: type ?? _newPlanType,
+        ),
+      );
+      if (title == null) _planCtrl.clear();
     });
   }
 
@@ -129,6 +176,8 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
           startTime: _startTime(now),
           maxPeople: _maxPeople,
           category: _categoryId,
+          duration: _duration,
+          plans: _plans,
         );
 
     if (!mounted) return;
@@ -141,7 +190,9 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(content: Text('Hangout live! Spots open: ${value.spotsLeft}')),
+            SnackBar(
+              content: Text('Hangout live! Spots open: ${value.spotsLeft}'),
+            ),
           );
         context.pop();
       case Failure<Hangout, HangoutFailure>(:final failure):
@@ -164,6 +215,7 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
     final c = context.colors;
     final now = ref.watch(clockProvider)();
     final spotsOpen = _maxPeople - 1;
+    final isRepeat = widget.template != null;
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
@@ -174,7 +226,7 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
           onPressed: () => context.pop(),
         ),
         title: Text(
-          'Start a hangout',
+          isRepeat ? 'Run it again' : 'Start a hangout',
           style: AppTypography.cardTitle(c, fontSize: 18),
         ),
       ),
@@ -189,7 +241,9 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
                 Text(
-                  'Keep it quick — campus plans happen in the next few hours.',
+                  isRepeat
+                      ? 'Details copied from the last hangout — pick a fresh time and go live.'
+                      : 'Keep it quick — campus plans happen in the next few hours.',
                   style: AppTypography.body(c),
                 ),
                 const SizedBox(height: 20),
@@ -327,7 +381,145 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
                         .copyWith(color: c.statusError),
                   ),
                 ],
-                const SizedBox(height: 22),
+                const SizedBox(height: 18),
+                Text(
+                  'How long? (auto-ends after)',
+                  style: AppTypography.label(c, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final d in AppConstants.durationOptions)
+                      _pill(
+                        c,
+                        d.inMinutes >= 60
+                            ? '${d.inMinutes / 60 == d.inMinutes ~/ 60 ? '${d.inMinutes ~/ 60}' : (d.inMinutes / 60).toStringAsFixed(1)}h'
+                            : '${d.inMinutes}m',
+                        _duration == d,
+                        () => setState(() => _duration = d),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // Plans / activities builder
+                Text(
+                  'Plans inside this hangout (optional)',
+                  style: AppTypography.label(c, fontSize: 14),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Add chai, games, or discussion topics people can join in on.',
+                  style: AppTypography.body(c, fontSize: 12.5),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _planCtrl,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _addPlan(),
+                        decoration: const InputDecoration(
+                          hintText: 'e.g., Play Codenames',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton(
+                        onPressed: _addPlan,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: c.textPrimary,
+                          foregroundColor: c.bgCanvas,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Icon(Icons.add_rounded),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final t in CampusPresets.planTypeOptions) ...[
+                        ChoiceChip(
+                          selected: _newPlanType == t.id,
+                          onSelected: (_) =>
+                              setState(() => _newPlanType = t.id),
+                          avatar: Icon(t.icon, size: 15),
+                          label: Text(
+                            t.label,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final tpl in CampusPresets.quickPlanTemplates)
+                      ActionChip(
+                        avatar: Icon(CampusPresets.planIcon(tpl.type), size: 14),
+                        label: Text(
+                          tpl.title,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onPressed: () =>
+                            _addPlan(title: tpl.title, type: tpl.type),
+                      ),
+                  ],
+                ),
+                if (_plans.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < _plans.length; i++)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.bgSurface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: c.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            CampusPresets.planIcon(_plans[i].type),
+                            size: 18,
+                            color: c.accentPrimary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _plans[i].title,
+                              style: AppTypography.label(c, fontSize: 13.5),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            onPressed: () => setState(() => _plans.removeAt(i)),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 20),
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
@@ -347,7 +539,7 @@ class _CreateHangoutScreenState extends ConsumerState<CreateHangoutScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'You join as host — $spotsOpen '
+                              'You join as host/admin — $spotsOpen '
                               '${spotsOpen == 1 ? 'spot' : 'spots'} left.',
                               style: AppTypography.body(c, fontSize: 13),
                             ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/campus_presets.dart';
@@ -40,12 +41,71 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
     super.dispose();
   }
 
+  Future<void> _openMaps(Hangout h) async {
+    final query = h.latitude != null && h.longitude != null
+        ? '${h.latitude},${h.longitude}'
+        : h.place;
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': query,
+    });
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      _toast(context, 'Could not open maps on this device.');
+    }
+  }
+
+  Future<void> _confirmEndHangout(Hangout h) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('End this hangout?'),
+        content: const Text(
+          'Nobody will be able to join or leave after it ends. Everyone will see the hangout recap.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('End hangout'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final res = await ref
+        .read(hangoutsControllerProvider.notifier)
+        .endHangout(h.id);
+    if (!mounted) return;
+    if (res case Failure(:final failure)) {
+      _toast(context, failure.message);
+    } else {
+      await HapticFeedback.mediumImpact();
+      if (mounted) _toast(context, 'Hangout ended. Recap is ready!');
+    }
+  }
+
+  void _runItAgain(Hangout h) {
+    context.pushNamed(AppRoutes.createHangout, extra: h);
+  }
+
+  void _toast(BuildContext context, String msg) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final feedAsync = ref.watch(hangoutsControllerProvider);
     final hangout = ref.watch(hangoutByIdProvider(widget.hangoutId));
     final userId = ref.watch(currentUserIdProvider);
+    final isMainAdmin = ref.watch(isMainAdminProvider);
     final pendingIds = ref.watch(pendingActionIdsProvider);
     final now = ref.watch(clockProvider)();
 
@@ -71,7 +131,12 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
       );
     }
 
-    final idsKey = ([...hangout.attendeeIds]..sort()).join(',');
+    final allIds = {
+      ...hangout.attendeeIds,
+      ...hangout.pendingRequestIds,
+    }.toList()
+      ..sort();
+    final idsKey = allIds.join(',');
     final profilesMap =
         ref.watch(attendeeProfilesProvider(idsKey)).valueOrNull ?? const {};
 
@@ -94,9 +159,12 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
 
     final category = CampusPresets.categoryFor(hangout.category);
     final isJoined = hangout.isJoinedBy(userId);
+    final isHost = hangout.isHostedBy(userId);
+    final canManage = hangout.canManage(userId, isMainAdmin: isMainAdmin);
     final isFull = hangout.isFull;
+    final isEnded = hangout.isEndedAt(now);
+    final isLateClosed = hangout.isLateWindowClosedAt(now);
     final isPending = pendingIds.contains(hangout.id);
-    final disabled = (!isJoined && isFull) || isPending;
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
@@ -117,13 +185,126 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                     category: category,
                     now: now,
                     isJoined: isJoined,
+                    isEnded: isEnded,
+                    isLateClosed: isLateClosed,
                     colors: c,
                   ),
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 118),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 126),
                     sliver: SliverList.list(
                       children: [
-                        // Quick info cards: Place + Time
+                        // Distinct ended views for Host / Joined / Late viewer
+                        if (isEnded) ...[
+                          _EndedRecapBanner(
+                            c: c,
+                            hangout: hangout,
+                            isHostOrAdmin: canManage,
+                            isJoined: isJoined,
+                            onRunAgain: () => _runItAgain(hangout),
+                            onBrowseLive: () => context.goNamed(AppRoutes.feed),
+                          ),
+                          const SizedBox(height: 14),
+                        ] else if (isLateClosed) ...[
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: c.statusLow.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: c.statusLow.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.timer_off_rounded,
+                                  color: c.statusLow,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'The 5-minute join/leave window has closed. '
+                                    'This plan ends automatically at '
+                                    '${TimeFormatter.shortTime(hangout.endTime)}.',
+                                    style: AppTypography.body(c, fontSize: 12.5)
+                                        .copyWith(color: c.textPrimary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+
+                        // Admin controls banner (Host or Main Admin)
+                        if (canManage && !isEnded) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.bgSurface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    color: c.accentVolt,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.shield_rounded,
+                                    size: 16,
+                                    color: c.accentVoltInk,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        isMainAdmin && !isHost
+                                            ? 'Main Admin'
+                                            : 'Host Admin',
+                                        style: AppTypography.label(
+                                          c,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Accept, remove members, or end plan',
+                                        style: AppTypography.body(
+                                          c,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: isPending
+                                      ? null
+                                      : () => _confirmEndHangout(hangout),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: c.statusError,
+                                  ),
+                                  child: const Text('End'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+
+                        // Quick info cards: Place (+ Maps) + Time
                         Row(
                           children: [
                             Expanded(
@@ -133,6 +314,8 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                 tint: c.accentPrimary,
                                 label: 'WHERE',
                                 value: hangout.place,
+                                actionLabel: 'Open map',
+                                onAction: () => _openMaps(hangout),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -146,6 +329,8 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                   hangout.startTime,
                                   now,
                                 ),
+                                actionLabel:
+                                    'Ends ${TimeFormatter.shortTime(hangout.endTime)}',
                               ),
                             ),
                           ],
@@ -189,6 +374,163 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                             ],
                           ),
                         ),
+
+                        // Pending requests queue (Host / Main Admin only)
+                        if (canManage &&
+                            !isEnded &&
+                            hangout.pendingRequestIds.isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          Text(
+                            'Join requests (${hangout.pendingRequestIds.length})',
+                            style: AppTypography.cardTitle(c, fontSize: 16),
+                          ),
+                          const SizedBox(height: 8),
+                          Material(
+                            color: c.bgSurface,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              side: BorderSide(color: c.borderSubtle),
+                            ),
+                            child: Column(
+                              children: [
+                                for (final reqId
+                                    in hangout.pendingRequestIds) ...[
+                                  ListTile(
+                                    leading: CircleAvatar(
+                                      backgroundColor: c.bgSurfaceAlt,
+                                      backgroundImage:
+                                          profilesMap[reqId]?.avatarUrl !=
+                                                  null &&
+                                              profilesMap[reqId]!
+                                                  .avatarUrl!
+                                                  .isNotEmpty
+                                          ? NetworkImage(
+                                              profilesMap[reqId]!.avatarUrl!,
+                                            )
+                                          : null,
+                                      child:
+                                          profilesMap[reqId]?.avatarUrl ==
+                                                  null ||
+                                              profilesMap[reqId]!
+                                                  .avatarUrl!
+                                                  .isEmpty
+                                          ? Text(
+                                              CampusPresets.displayNameFor(
+                                                reqId,
+                                              )[0].toUpperCase(),
+                                            )
+                                          : null,
+                                    ),
+                                    title: Text(
+                                      profilesMap[reqId]?.name ??
+                                          CampusPresets.displayNameFor(reqId),
+                                      style: AppTypography.label(
+                                        c,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Decline',
+                                          onPressed: () => ref
+                                              .read(
+                                                hangoutsControllerProvider
+                                                    .notifier,
+                                              )
+                                              .rejectRequest(hangout.id, reqId),
+                                          icon: Icon(
+                                            Icons.close_rounded,
+                                            color: c.statusError,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Accept',
+                                          onPressed: () async {
+                                            final res = await ref
+                                                .read(
+                                                  hangoutsControllerProvider
+                                                      .notifier,
+                                                )
+                                                .acceptRequest(
+                                                  hangout.id,
+                                                  reqId,
+                                                );
+                                            if (!context.mounted) return;
+                                            if (res case Failure(
+                                              :final failure,
+                                            )) {
+                                              _toast(context, failure.message);
+                                            }
+                                          },
+                                          icon: Icon(
+                                            Icons.check_circle_rounded,
+                                            color: c.statusOpen,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // Activities / sub-plans inside the hangout
+                        if (hangout.plans.isNotEmpty) ...[
+                          const SizedBox(height: 22),
+                          Text(
+                            'Plans & activities',
+                            style: AppTypography.cardTitle(c, fontSize: 17),
+                          ),
+                          const SizedBox(height: 8),
+                          Material(
+                            color: c.bgSurface,
+                            clipBehavior: Clip.antiAlias,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                              side: BorderSide(color: c.borderSubtle),
+                            ),
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < hangout.plans.length; i++) ...[
+                                  _PlanActivityTile(
+                                    c: c,
+                                    plan: hangout.plans[i],
+                                    isJoinedActivity: hangout.plans[i]
+                                        .isJoinedBy(userId),
+                                    canToggle: isJoined && !isEnded,
+                                    onToggle: () async {
+                                      await HapticFeedback.selectionClick();
+                                      final res = await ref
+                                          .read(
+                                            hangoutsControllerProvider.notifier,
+                                          )
+                                          .togglePlanItem(
+                                            hangout.id,
+                                            hangout.plans[i].id,
+                                          );
+                                      if (!context.mounted) return;
+                                      if (res case Failure(:final failure)) {
+                                        _toast(context, failure.message);
+                                      }
+                                    },
+                                  ),
+                                  if (i != hangout.plans.length - 1)
+                                    Divider(
+                                      height: 1,
+                                      indent: 62,
+                                      color: c.borderSubtle,
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+
                         const SizedBox(height: 22),
 
                         // Section header + search toggle
@@ -270,7 +612,6 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                         ],
                         const SizedBox(height: 10),
 
-                        // Attendees list with real avatars, masked emails & profile tap
                         Material(
                           color: c.bgSurface,
                           clipBehavior: Clip.antiAlias,
@@ -304,6 +645,28 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                                             hangout.hostId,
                                         isMe: filteredAttendees[i] == userId,
                                         hostNameFallback: hangout.hostName,
+                                        canRemove:
+                                            canManage &&
+                                            !isEnded &&
+                                            filteredAttendees[i] !=
+                                                hangout.hostId,
+                                        onRemove: () async {
+                                          final res = await ref
+                                              .read(
+                                                hangoutsControllerProvider
+                                                    .notifier,
+                                              )
+                                              .removeAttendee(
+                                                hangout.id,
+                                                filteredAttendees[i],
+                                              );
+                                          if (!context.mounted) return;
+                                          if (res case Failure(
+                                            :final failure,
+                                          )) {
+                                            _toast(context, failure.message);
+                                          }
+                                        },
                                         onTap: () {
                                           if (filteredAttendees[i] == userId) {
                                             context.pushNamed(
@@ -337,7 +700,7 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
             ),
           ),
 
-          // Sticky bottom CTA bar
+          // Sticky bottom CTA bar (swaps cleanly when ended or late window closed)
           Positioned(
             left: 0,
             right: 0,
@@ -349,10 +712,7 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: const [0.0, 0.35],
-                  colors: [
-                    c.bgCanvas.withValues(alpha: 0.0),
-                    c.bgCanvas,
-                  ],
+                  colors: [c.bgCanvas.withValues(alpha: 0.0), c.bgCanvas],
                 ),
               ),
               child: SafeArea(
@@ -365,59 +725,88 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
                     child: SizedBox(
                       width: double.infinity,
                       height: 54,
-                      child: FilledButton(
-                        onPressed: disabled
-                            ? null
-                            : () => _onPrimary(
-                                context,
-                                ref,
-                                hangout,
-                                userId,
-                                isJoined,
+                      child: isEnded
+                          ? FilledButton.icon(
+                              onPressed: () => _runItAgain(hangout),
+                              icon: const Icon(Icons.replay_rounded, size: 19),
+                              label: Text(
+                                canManage
+                                    ? 'Run it again'
+                                    : isJoined
+                                    ? 'Plan the next one'
+                                    : 'Start a similar hangout',
                               ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: isJoined
-                              ? c.bgSurface
-                              : c.accentPrimary,
-                          foregroundColor: isJoined
-                              ? c.textPrimary
-                              : Colors.white,
-                          disabledBackgroundColor: c.bgSurfaceAlt,
-                          disabledForegroundColor: c.statusFull,
-                          side: isJoined
-                              ? BorderSide(color: c.borderSubtle)
-                              : BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        child: isPending
-                            ? SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: isJoined
-                                      ? c.textPrimary
-                                      : Colors.white,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: c.accentPrimary,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
-                              )
-                            : Text(
-                                isJoined
-                                    ? 'Leave hangout'
-                                    : isFull
-                                    ? 'Hangout is full'
-                                    : 'Join hangout',
-                                style: AppTypography.label(c, fontSize: 15.5)
-                                    .copyWith(
-                                      color: disabled
-                                          ? c.statusFull
-                                          : isJoined
-                                          ? c.textPrimary
-                                          : Colors.white,
-                                    ),
                               ),
-                      ),
+                            )
+                          : FilledButton(
+                              onPressed:
+                                  (isLateClosed ||
+                                      (!isJoined && isFull) ||
+                                      isPending)
+                                  ? null
+                                  : () => _onPrimary(
+                                      context,
+                                      ref,
+                                      hangout,
+                                      userId,
+                                      isJoined,
+                                    ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: isJoined
+                                    ? c.bgSurface
+                                    : c.accentPrimary,
+                                foregroundColor: isJoined
+                                    ? c.textPrimary
+                                    : Colors.white,
+                                disabledBackgroundColor: c.bgSurfaceAlt,
+                                disabledForegroundColor: c.statusFull,
+                                side: isJoined
+                                    ? BorderSide(color: c.borderSubtle)
+                                    : BorderSide.none,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: isPending
+                                  ? SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: isJoined
+                                            ? c.textPrimary
+                                            : Colors.white,
+                                      ),
+                                    )
+                                  : Text(
+                                      isLateClosed
+                                          ? 'Join/leave window closed'
+                                          : isJoined
+                                          ? 'Leave hangout'
+                                          : isFull
+                                          ? 'Hangout is full'
+                                          : 'Join hangout',
+                                      style:
+                                          AppTypography.label(
+                                            c,
+                                            fontSize: 15.5,
+                                          ).copyWith(
+                                            color:
+                                                (isLateClosed ||
+                                                    (!isJoined && isFull))
+                                                ? c.statusFull
+                                                : isJoined
+                                                ? c.textPrimary
+                                                : Colors.white,
+                                          ),
+                                    ),
+                            ),
                     ),
                   ),
                 ),
@@ -447,10 +836,160 @@ class _HangoutDetailScreenState extends ConsumerState<HangoutDetailScreen> {
     final res = isJoined ? await ctrl.leave(h.id) : await ctrl.join(h.id);
     if (!context.mounted) return;
     if (res case Failure(:final failure)) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(failure.message)));
+      _toast(context, failure.message);
     }
+  }
+}
+
+class _EndedRecapBanner extends StatelessWidget {
+  const _EndedRecapBanner({
+    required this.c,
+    required this.hangout,
+    required this.isHostOrAdmin,
+    required this.isJoined,
+    required this.onRunAgain,
+    required this.onBrowseLive,
+  });
+
+  final AppColors c;
+  final Hangout hangout;
+  final bool isHostOrAdmin;
+  final bool isJoined;
+  final VoidCallback onRunAgain;
+  final VoidCallback onBrowseLive;
+
+  @override
+  Widget build(BuildContext context) {
+    final (badge, headline, subtitle, tint) = isHostOrAdmin
+        ? (
+            'HOST RECAP',
+            'Hangout wrapped!',
+            '${hangout.joinedCount} people showed up for ${hangout.plans.length} plan item(s). Ready to run it back?',
+            c.accentVolt,
+          )
+        : isJoined
+        ? (
+            'MEMORY RECAP · +1 STREAK',
+            'Thanks for coming!',
+            'You hung out with ${hangout.joinedCount - 1} other classmate(s) at ${hangout.place}. Plan the next one in 1 tap.',
+            c.accentVolt,
+          )
+        : (
+            'ENDED',
+            'This hangout has ended',
+            'Joining and leaving are closed. Start a similar plan or check what is live right now.',
+            c.bgSurfaceAlt,
+          );
+
+    final badgeInk = tint == c.accentVolt ? c.accentVoltInk : c.textSecondary;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: c.bgSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: (isHostOrAdmin || isJoined)
+              ? c.accentPrimary.withValues(alpha: 0.45)
+              : c.borderSubtle,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: tint,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              badge,
+              style: AppTypography.mono(
+                badgeInk,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(headline, style: AppTypography.cardTitle(c, fontSize: 19)),
+          const SizedBox(height: 4),
+          Text(subtitle, style: AppTypography.body(c, fontSize: 13.5)),
+          if (!isHostOrAdmin && !isJoined) ...[
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed: onBrowseLive,
+              icon: const Icon(Icons.explore_outlined, size: 17),
+              label: const Text('Browse live hangouts'),
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                foregroundColor: c.accentPrimary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanActivityTile extends StatelessWidget {
+  const _PlanActivityTile({
+    required this.c,
+    required this.plan,
+    required this.isJoinedActivity,
+    required this.canToggle,
+    required this.onToggle,
+  });
+
+  final AppColors c;
+  final HangoutPlanItem plan;
+  final bool isJoinedActivity;
+  final bool canToggle;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      onTap: canToggle ? onToggle : null,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: isJoinedActivity
+              ? c.accentVolt
+              : c.accentPrimary.withValues(alpha: 0.12),
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          CampusPresets.planIcon(plan.type),
+          size: 18,
+          color: isJoinedActivity ? c.accentVoltInk : c.accentPrimary,
+        ),
+      ),
+      title: Text(plan.title, style: AppTypography.label(c, fontSize: 14)),
+      subtitle: Text(
+        '${plan.participantIds.length} participating',
+        style: AppTypography.mono(c.textSecondary, fontSize: 11),
+      ),
+      trailing: canToggle
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: isJoinedActivity ? c.accentVolt : c.bgSurfaceAlt,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                isJoinedActivity ? "I'm in" : 'Join',
+                style: AppTypography.label(c, fontSize: 12).copyWith(
+                  color: isJoinedActivity ? c.accentVoltInk : c.textPrimary,
+                ),
+              ),
+            )
+          : null,
+    );
   }
 }
 
@@ -460,6 +999,8 @@ class _HeroSliverAppBar extends StatelessWidget {
     required this.category,
     required this.now,
     required this.isJoined,
+    required this.isEnded,
+    required this.isLateClosed,
     required this.colors,
   });
 
@@ -467,6 +1008,8 @@ class _HeroSliverAppBar extends StatelessWidget {
   final HangoutCategoryPreset category;
   final DateTime now;
   final bool isJoined;
+  final bool isEnded;
+  final bool isLateClosed;
   final AppColors colors;
 
   @override
@@ -474,6 +1017,11 @@ class _HeroSliverAppBar extends StatelessWidget {
     final topPad = MediaQuery.paddingOf(context).top;
     const expandedHeight = 300.0;
     final minHeight = kToolbarHeight + topPad;
+    final statusLabel = isEnded
+        ? 'Ended'
+        : isLateClosed
+        ? 'Window closed'
+        : TimeFormatter.relativeBadge(hangout.startTime, now);
 
     return SliverAppBar(
       pinned: true,
@@ -491,13 +1039,9 @@ class _HeroSliverAppBar extends StatelessWidget {
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
               child: InkWell(
-                onTap: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    context.goNamed(AppRoutes.feed);
-                  }
-                },
+                onTap: () => context.canPop()
+                    ? context.pop()
+                    : context.goNamed(AppRoutes.feed),
                 customBorder: const CircleBorder(),
                 child: Container(
                   width: 40,
@@ -528,7 +1072,6 @@ class _HeroSliverAppBar extends StatelessWidget {
           return Stack(
             fit: StackFit.expand,
             children: [
-              // Full-bleed hero image
               Image.network(
                 category.imageUrl,
                 fit: BoxFit.cover,
@@ -538,8 +1081,6 @@ class _HeroSliverAppBar extends StatelessWidget {
                   child: Icon(category.icon, size: 72, color: category.tint),
                 ),
               ),
-
-              // Smooth bottom gradient fade into canvas
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -555,13 +1096,7 @@ class _HeroSliverAppBar extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // Solid app bar wash when collapsed
-              ColoredBox(
-                color: colors.bgCanvas.withValues(alpha: collapseT),
-              ),
-
-              // Expanded hero metadata + title
+              ColoredBox(color: colors.bgCanvas.withValues(alpha: collapseT)),
               Positioned(
                 left: 16,
                 right: 16,
@@ -616,14 +1151,13 @@ class _HeroSliverAppBar extends StatelessWidget {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: colors.accentPrimary,
+                                color: isEnded || isLateClosed
+                                    ? colors.statusFull
+                                    : colors.accentPrimary,
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                TimeFormatter.relativeBadge(
-                                  hangout.startTime,
-                                  now,
-                                ),
+                                statusLabel,
                                 style: AppTypography.mono(
                                   Colors.white,
                                   fontSize: 11.5,
@@ -641,7 +1175,7 @@ class _HeroSliverAppBar extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
-                                  "You're in",
+                                  isEnded ? 'Attended' : "You're in",
                                   style: AppTypography.label(
                                     colors,
                                     fontSize: 11.5,
@@ -663,8 +1197,6 @@ class _HeroSliverAppBar extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // Collapsed pinned title bar
               Positioned(
                 left: 64,
                 right: 16,
@@ -700,8 +1232,6 @@ class _HeroSliverAppBar extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // Subtle bottom divider when collapsed
               if (collapseT > 0.92)
                 Positioned(
                   left: 0,
@@ -724,6 +1254,8 @@ class _InfoTile extends StatelessWidget {
     required this.tint,
     required this.label,
     required this.value,
+    this.actionLabel,
+    this.onAction,
   });
 
   final AppColors c;
@@ -731,45 +1263,78 @@ class _InfoTile extends StatelessWidget {
   final Color tint;
   final String label;
   final String value;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: c.bgSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: tint.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
+    return InkWell(
+      onTap: onAction,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: c.bgSurface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: c.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: 14, color: tint),
                 ),
-                child: Icon(icon, size: 14, color: tint),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: AppTypography.mono(c.textSecondary, fontSize: 10),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: AppTypography.mono(c.textSecondary, fontSize: 10),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.label(c, fontSize: 14),
+            ),
+            if (actionLabel != null) ...[
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onAction != null) ...[
+                    Icon(
+                      Icons.directions_rounded,
+                      size: 13,
+                      color: c.accentPrimary,
+                    ),
+                    const SizedBox(width: 3),
+                  ],
+                  Flexible(
+                    child: Text(
+                      actionLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.mono(
+                        onAction != null ? c.accentPrimary : c.textSecondary,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.label(c, fontSize: 14),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -783,6 +1348,8 @@ class _AttendeeTile extends StatelessWidget {
     required this.isHost,
     required this.isMe,
     required this.hostNameFallback,
+    required this.canRemove,
+    required this.onRemove,
     required this.onTap,
   });
 
@@ -792,6 +1359,8 @@ class _AttendeeTile extends StatelessWidget {
   final bool isHost;
   final bool isMe;
   final String hostNameFallback;
+  final bool canRemove;
+  final VoidCallback onRemove;
   final VoidCallback onTap;
 
   @override
@@ -859,12 +1428,17 @@ class _AttendeeTile extends StatelessWidget {
                 ),
               ),
             ),
-          const SizedBox(width: 4),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: c.textSecondary,
-          ),
+          if (canRemove)
+            IconButton(
+              tooltip: 'Remove member',
+              onPressed: onRemove,
+              icon: Icon(
+                Icons.person_remove_outlined,
+                size: 19,
+                color: c.statusError,
+              ),
+            ),
+          Icon(Icons.chevron_right_rounded, size: 18, color: c.textSecondary),
         ],
       ),
     );

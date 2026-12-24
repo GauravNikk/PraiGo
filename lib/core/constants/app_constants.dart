@@ -8,6 +8,9 @@ class AppConstants {
   static const mockCurrentUserName = 'Gaurav';
   static const hangoutsStorageKey = 'praigo_hangouts_v1';
 
+  // Accounts granted admin privileges across all group plans.
+  static const mainAdminEmails = {'admin@test.in'};
+
   static const minTitleLength = 3;
   static const maxTitleLength = 60;
   static const minPlaceLength = 2;
@@ -17,8 +20,16 @@ class AppConstants {
   static const defaultMaxPeople = 4;
 
   static const upcomingWindow = Duration(hours: 6);
-  // Keep recently started hangouts on the feed briefly for late joiners.
-  static const startedGraceBuffer = Duration(minutes: 15);
+  static const endedLookbackWindow = Duration(hours: 72);
+  // Late join/leave allowed for at most 5 minutes after startTime.
+  static const startedGraceBuffer = Duration(minutes: 5);
+  static const defaultHangoutDuration = Duration(minutes: 60);
+  static const durationOptions = [
+    Duration(minutes: 30),
+    Duration(minutes: 60),
+    Duration(minutes: 90),
+    Duration(minutes: 120),
+  ];
   static const minLeadTime = Duration(minutes: 5);
   static const maxLeadTime = Duration(hours: 24);
   static const nextHourWindow = Duration(hours: 1);

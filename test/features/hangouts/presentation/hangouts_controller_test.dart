@@ -63,6 +63,7 @@ void main() {
         now: any(named: 'now'),
         offset: any(named: 'offset'),
         limit: any(named: 'limit'),
+        includeEnded: any(named: 'includeEnded'),
       ),
     ).thenAnswer((_) async => Success([later, soon]));
   });
@@ -154,6 +155,7 @@ void main() {
           now: any(named: 'now'),
           offset: any(named: 'offset'),
           limit: any(named: 'limit'),
+          includeEnded: any(named: 'includeEnded'),
         ),
       ).thenAnswer((_) async => Success([joined]));
       when(
@@ -222,6 +224,7 @@ void main() {
           now: any(named: 'now'),
           offset: 0,
           limit: AppConstants.feedPageSize,
+          includeEnded: any(named: 'includeEnded'),
         ),
       ).thenAnswer((_) async => Success(firstPage));
       when(
@@ -229,6 +232,7 @@ void main() {
           now: any(named: 'now'),
           offset: AppConstants.feedPageSize,
           limit: AppConstants.feedPageSize,
+          includeEnded: any(named: 'includeEnded'),
         ),
       ).thenAnswer((_) async => Success(secondPage));
 
@@ -245,6 +249,45 @@ void main() {
       expect(all.length, AppConstants.feedPageSize + 1);
       expect(all.last.id, 'p2_extra');
       expect(c.read(hasMoreHangoutsProvider), isFalse);
+    });
+
+    test('host can end hangout optimistically and Ended filter shows it', () async {
+      final hosted = soon.copyWith(hostId: 'me_gaurav', hostName: 'Gaurav');
+      when(
+        () => repo.fetchUpcomingHangouts(
+          now: any(named: 'now'),
+          offset: any(named: 'offset'),
+          limit: any(named: 'limit'),
+          includeEnded: any(named: 'includeEnded'),
+        ),
+      ).thenAnswer((_) async => Success([hosted, later]));
+      when(
+        () => repo.endHangout(
+          hangoutId: hosted.id,
+          endedAt: any(named: 'endedAt'),
+        ),
+      ).thenAnswer((_) async => Success(hosted.copyWith(endedAt: now)));
+
+      final c = container();
+      addTearDown(c.dispose);
+      await c.read(hangoutsControllerProvider.future);
+
+      final res = await c
+          .read(hangoutsControllerProvider.notifier)
+          .endHangout(hosted.id);
+      expect(res?.isSuccess, isTrue);
+
+      c.read(hangoutFilterProvider.notifier).select(HangoutFilter.all);
+      expect(
+        c.read(filteredHangoutsProvider).valueOrNull!.map((h) => h.id).toList(),
+        [later.id],
+      );
+
+      c.read(hangoutFilterProvider.notifier).select(HangoutFilter.ended);
+      expect(
+        c.read(filteredHangoutsProvider).valueOrNull!.map((h) => h.id).toList(),
+        [hosted.id],
+      );
     });
   });
 }
